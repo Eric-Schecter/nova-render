@@ -77,7 +77,8 @@ namespace render::detail
             std::shared_ptr<const PickMesh>  picking;
             std::optional<Bounds> poseBounds;
         };
-        using AssetKey = std::tuple<std::string, std::filesystem::path, std::optional<uint32_t>, std::shared_ptr<const SceneGeometry>>;
+        using AssetKey = std::tuple<std::string, std::filesystem::path, std::optional<uint32_t>, std::shared_ptr<const SceneGeometry>,
+                                    std::map<std::string, SceneMaterialLighting>>;
         std::vector<AssetKey> key;
         std::set<std::string> shadowAssets;
         std::map<std::string, Mesh>                                meshes;

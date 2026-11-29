@@ -1,5 +1,6 @@
 #pragma once
 #include "render/Material.hpp"
+#include <map>
 #include <array>
 #include <memory>
 #include <cstdint>
@@ -54,6 +55,15 @@ namespace render
         std::vector<float> positions, normals;
     };
 
+    struct SceneMaterialLighting
+    {
+        MaterialLighting lighting = MaterialLighting::PBR;
+        std::optional<ToonLighting> toon;
+        bool operator==(const SceneMaterialLighting& other) const
+        {
+            return lighting == other.lighting && toon == other.toon;
+        }
+    };
     struct SceneAsset
     {
         std::string           id;
@@ -64,6 +74,7 @@ namespace render
         std::optional<uint32_t> materialVariant;
         // Supply geometry or a path. Publish a new immutable object to replace geometry.
         std::shared_ptr<const SceneGeometry> geometry;
+        std::map<std::string, SceneMaterialLighting> materialLighting; // Exact, unique material names.
     };
 
     struct SceneInstance

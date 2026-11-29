@@ -183,7 +183,7 @@ export class SceneData {
     )
     const paths = new Map()
     const strategies = new Map()
-    const variants = new Map(), geometries = new Map()
+    const variants = new Map(), geometries = new Map(), lighting = new Map()
     for (const a of assets) {
       if (
         !a ||
@@ -197,6 +197,16 @@ export class SceneData {
         (a.bvh !== undefined && a.bvh !== 'sah' && a.bvh !== 'median')
       )
         throw Error('Invalid scene asset ID, URL, sourceSpace or BVH strategy')
+      const overrides = a.materialLighting ?? {}
+      if (typeof overrides !== 'object' || Array.isArray(overrides))
+        throw Error('Invalid scene material lighting')
+      lighting.set(a.id, Object.entries(overrides).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([name, value]) => {
+        if (!name || !value || typeof value !== 'object' || !Object.hasOwn(value, 'lighting') ||
+            Object.keys(value).some((key) => key !== 'lighting' && key !== 'toon'))
+          throw Error('Invalid scene material lighting override')
+        const { lighting, toon } = validateMaterial(value)
+        return [name, { lighting, toon }]
+      }))
       paths.set(a.id, a.url)
       geometries.set(a.id, a.geometry)
       strategies.set(a.id, a.bvh)
@@ -225,7 +235,7 @@ export class SceneData {
       if (i.castShadow !== false) casters.add(i.assetId)
     }
     const key = JSON.stringify(
-      [...referenced].sort().map((id) => [id, paths.get(id), strategies.get(id), variants.get(id)]),
+      [...referenced].sort().map((id) => [id, paths.get(id), strategies.get(id), variants.get(id), lighting.get(id)]),
     )
     const rebuild = !this.model || key !== this.key
       || [...referenced].some((id) => this.meshes.get(id)?.geometry !== geometries.get(id))
@@ -233,10 +243,20 @@ export class SceneData {
       const next = new Map()
       for (const id of [...referenced].sort()) {
         const previous = this.meshes.get(id), geometry = geometries.get(id)
-        const data =
-          previous && previous.url === paths.get(id) && previous.materialVariant === variants.get(id) && previous.geometry === geometry
-            ? previous.data
+        const overrideKey = JSON.stringify(lighting.get(id))
+        const reuse = previous && previous.url === paths.get(id) && previous.materialVariant === variants.get(id) && previous.geometry === geometry && previous.overrideKey === overrideKey
+        let data = reuse ? previous.data
             : geometry ? buildSceneGeometry(geometry) : await loadGLB(paths.get(id), { pack: false, materialVariant: variants.get(id) })
+        if (!reuse && lighting.get(id).length) {
+          const materials = [...data.materials]
+          for (const [name, override] of lighting.get(id)) {
+            const slot = materials.findIndex((m) => m.name === name)
+            if (slot < 0 || materials.findIndex((m, i) => i > slot && m.name === name) >= 0)
+              throw Error('Scene material lighting requires a unique material name: ' + name)
+            materials[slot] = { ...materials[slot], ...override }
+          }
+          data = { ...data, materials }
+        }
         if (data.animation && !data.skinInputs) createAnimationPlayer(data)
         // Larger static meshes amortize SAH construction and benefit from
         // tighter bounds across the AO, shadow and reflection passes.
@@ -251,6 +271,7 @@ export class SceneData {
           url: paths.get(id),
           geometry,
           materialVariant: variants.get(id),
+          overrideKey,
           picking:
             previous?.data === data && previous.strategy === strategy
               ? previous.picking

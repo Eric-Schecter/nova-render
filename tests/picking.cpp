@@ -137,6 +137,34 @@ int main(int argc, char** argv)
         scene.Update({{"fabric", {}, true, {}, fabric}}, {{"cloth", "fabric"}});
         require(scene.Pick({{3.5f, 1.f, 2.f}, {0, 0, -1}}).has_value(), "Fabric pose lost on transform update");
 
+        auto named = std::make_shared<render::SceneGeometry>(*fabric);
+        named->materials.emplace_back();
+        named->materials.front().name = "cloth";
+        render::SceneAsset clothed{"fabric", {}, true, {}, named};
+        clothed.materialLighting["cloth"] = {render::MaterialLighting::ToonSurface, {}};
+        scene.Update({clothed}, {{"cloth", "fabric"}});
+        require(scene.GetMaterials("fabric")[0].lighting == render::MaterialLighting::ToonSurface,
+                "Initial scene material override was lost");
+        const auto toonModel = scene.model;
+        scene.Update({clothed}, {{"cloth", "fabric"}});
+        require(scene.model == toonModel, "Unchanged initial material override rebuilt the scene");
+        auto invalid = clothed;
+        invalid.materialLighting["missing"] = {};
+        rejected = false;
+        try
+        {
+            scene.Update({invalid}, {{"cloth", "fabric"}});
+        }
+        catch (const std::invalid_argument&)
+        {
+            rejected = true;
+        }
+        require(rejected && scene.model == toonModel, "Invalid material name replaced the current scene");
+        clothed.materialLighting.clear();
+        scene.Update({clothed}, {{"cloth", "fabric"}});
+        require(scene.GetMaterials("fabric")[0].lighting == render::MaterialLighting::PBR,
+                "Removing the initial override did not restore PBR");
+
         const auto fox = std::filesystem::path(argv[1]) / "Fox/Fox.glb";
         render::SceneInstance original{"fox", "rig"};
         auto shifted = original;

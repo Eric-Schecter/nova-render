@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <tuple>
 namespace render
 {
     enum class AlphaMode
@@ -24,6 +25,12 @@ namespace render
         std::array<float, 3> shadowColor{.50f, .56f, .78f};
         std::array<float, 3> rimColor{.45f, .80f, 1};
         static ToonLighting Skin();
+        bool operator==(const ToonLighting& other) const
+        {
+            return std::tie(toonMix, skinSSS, rimStrength, keyDirection, bandStart, bandEnd, litColor, shadowColor, rimColor)
+                == std::tie(other.toonMix, other.skinSSS, other.rimStrength, other.keyDirection, other.bandStart,
+                            other.bandEnd, other.litColor, other.shadowColor, other.rimColor);
+        }
     };
     struct MaterialCapabilities
     {

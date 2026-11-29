@@ -128,6 +128,7 @@ namespace render::detail
         std::map<std::string, std::filesystem::path> paths;
         std::map<std::string, std::optional<uint32_t>> variants;
         std::map<std::string, std::shared_ptr<const SceneGeometry>> geometries;
+        std::map<std::string, std::map<std::string, SceneMaterialLighting>> lighting;
         for (const auto& a : assets)
         {
             if (a.id.empty() || (!a.path.empty() == bool(a.geometry)) || (a.geometry && a.materialVariant)
@@ -135,6 +136,7 @@ namespace render::detail
                 throw std::invalid_argument("Scene assets require unique IDs and either a path or geometry");
             variants.emplace(a.id, a.materialVariant);
             geometries.emplace(a.id, a.geometry);
+            lighting.emplace(a.id, a.materialLighting);
         }
         std::set<std::string> ids;
         std::set<std::string> referenced, casters;
@@ -155,21 +157,39 @@ namespace render::detail
         }
         std::vector<AssetKey> nextKey;
         for (const auto& id : referenced)
-            nextKey.emplace_back(id, paths.at(id), variants.at(id), geometries.at(id));
+            nextKey.emplace_back(id, paths.at(id), variants.at(id), geometries.at(id), lighting.at(id));
         const bool rebuild = !model || nextKey != key;
         if (rebuild)
         {
             std::map<std::string, Mesh> next;
             for (const auto& entry : nextKey)
             {
-                const auto& [id, path, variant, geometry] = entry;
+                const auto& [id, path, variant, geometry, overrides] = entry;
                 std::shared_ptr<const ModelData> data;
                 auto                             old  = meshes.find(id);
                 auto                             prev = std::find(key.begin(), key.end(), entry);
                 if (old != meshes.end() && prev != key.end())
                     data = old->second.data;
                 else
+                {
                     data = geometry ? BuildGeometry(*geometry) : LoadGLB(path, variant);
+                    if (!overrides.empty())
+                    {
+                        auto configured = std::make_shared<ModelData>(*data);
+                        for (const auto& [name, value] : overrides)
+                        {
+                            auto matches = [&](const Material& m) { return m.name == name; };
+                            auto slot = std::find_if(configured->materials.begin(), configured->materials.end(), matches);
+                            if (name.empty() || slot == configured->materials.end()
+                                || std::find_if(std::next(slot), configured->materials.end(), matches) != configured->materials.end())
+                                throw std::invalid_argument("Scene material lighting requires a unique material name: " + name);
+                            slot->lighting = value.lighting;
+                            slot->toon = value.toon;
+                            ValidateMaterial(*slot);
+                        }
+                        data = configured;
+                    }
+                }
                 if (data->animation && data->skinInputs.empty())
                 {
                     AnimationPlayer prepare;

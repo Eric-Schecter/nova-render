@@ -128,3 +128,25 @@ On Web, `toon` can specify a subset of the preset fields.
 Toon lighting applies to rasterized surfaces, including the visible surface in
 Hybrid. Standalone path tracing and secondary Hybrid hits use PBR.
 See [the C++ and Web examples](https://github.com/Eric-Schecter/nova-render/tree/main/examples/toon).
+
+### Set lighting when creating a scene
+
+Set `SceneAsset::materialLighting` in C++ or `materialLighting` on a Web
+scene asset to configure named slots in the initial `SetScene` / `setScene`
+call. Names must match exactly one material in the selected asset variant.
+The override replaces only the lighting mode and toon settings. Textures and
+other imported material fields are retained.
+
+```js
+await renderer.setScene([{
+  id: 'lunaria', url: './lunaria.glb', sourceSpace: true,
+  materialLighting: {
+    Lunaria_Skin_Anime: { lighting: 'ToonSkin', toon: { skinSSS: 0.85 } },
+    Lunaria_Outfit_PBR: { lighting: 'ToonSurface' },
+  },
+}], [{ id: 'actor', assetId: 'lunaria' }])
+```
+
+In C++, assign `asset.materialLighting["Lunaria_Skin_Anime"] = {MaterialLighting::ToonSkin, {}}`.
+An unchanged asset declaration preserves later runtime edits. Changing the
+declaration reloads the asset and applies the new overrides.
