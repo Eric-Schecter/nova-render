@@ -144,6 +144,16 @@ for (const [name, channels] of [
 }
 console.log('AA HLSL and SMAA reference tables generated')
 
+// A Pages build can reuse the tested raster binaries from a matching SDK release.
+const rasterBundle = process.env.NOVA_WEB_RASTER_BUNDLE
+async function writeRasterPass(name, source, options) {
+  const output = 'docs/public/generated/' + name + '.json'
+  const data = rasterBundle
+    ? await readFile(rasterBundle + '/' + name + '.json', 'utf8')
+    : JSON.stringify(await compile(source, options))
+  await writeFile(output, data)
+}
+
 const blueNoiseSource =
   '#define NOVA_HYBRID_BLUE_NOISE 1\n' +
   (await readFile('render/shaders/ao-blue-noise.hlsli', 'utf8'))
@@ -179,18 +189,16 @@ for (const [name, vertexEntry, fragmentEntry] of [
   ].includes(name)
     ? blueNoiseSource + source
     : source
-  const data = await compile(shaderSource, {
+  await writeRasterPass(name, shaderSource, {
     model: true,
     vertexEntry,
     fragmentEntry,
     optimizeModel: name.startsWith('model-hybrid-') || name.startsWith('model-deferred'),
   })
-  await writeFile('docs/public/generated/' + name + '.json', JSON.stringify(data))
   if (['model-aa', 'model-oit', 'model-deferred', 'model-deferred-half', 'model-hybrid-reflection'].includes(name)) {
-    const variant = await compile(disableSheen + shaderSource, {
+    await writeRasterPass(name + '-no-sheen', disableSheen + shaderSource, {
       model: true, vertexEntry, fragmentEntry, optimizeModel: true,
     })
-    await writeFile('docs/public/generated/' + name + '-no-sheen.json', JSON.stringify(variant))
   }
 }
 

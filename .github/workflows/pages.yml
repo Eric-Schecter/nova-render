@@ -13,6 +13,8 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v7.1.0
         with:
           node-version: 22
@@ -28,6 +30,18 @@ jobs:
           echo "LD_LIBRARY_PATH=$RUNNER_TEMP/dxc/lib" >> "$GITHUB_ENV"
       - run: npm ci
       - uses: actions/configure-pages@v6.0.0
+      - name: Reuse verified SDK raster shaders when HLSL matches
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if git diff --quiet 6fbdee2 HEAD -- render/shaders; then
+            mkdir "$RUNNER_TEMP/nova-web-raster"
+            cd "$RUNNER_TEMP/nova-web-raster"
+            gh release download v0.10.39 --repo "$GITHUB_REPOSITORY" --pattern 'nova-render-web-0.10.39.tgz*'
+            sha256sum -c nova-render-web-0.10.39.tgz.sha256
+            tar -xzf nova-render-web-0.10.39.tgz
+            echo "NOVA_WEB_RASTER_BUNDLE=$PWD/package/assets" >> "$GITHUB_ENV"
+          fi
       - run: npm run docs:build
         env:
           NOVA_DOCS_BASE: /nova-render/
