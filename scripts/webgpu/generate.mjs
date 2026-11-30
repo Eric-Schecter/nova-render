@@ -214,6 +214,10 @@ for (const [name, computeEntry, define] of [
 }
 
 for (const [suffix, prefix] of [['', ''], ['-no-sheen', disableSheen]]) {
+  if (rasterBundle) {
+    await writeRasterPass('model-probes' + suffix)
+    continue
+  }
   const source = prefix + rasterSource
   const probeSource = '#define NOVA_HYBRID_PROBES 1\n' + source
   const compute = { compute: true, computeEntry: 'HybridProbeUpdateCS', optimizeCompute: true }
