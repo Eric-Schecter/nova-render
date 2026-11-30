@@ -1,3 +1,4 @@
+import SkinStudy from './SkinStudy.vue'
 import ToonPlayground from './ToonPlayground.vue'
 import MaterialAlphaPlayground from './MaterialAlphaPlayground.vue'
 import PipelinePlayground from './PipelinePlayground.vue'
@@ -33,5 +34,6 @@ export default {
     app.component('ShadowPlayground', ShadowPlayground)
     app.component('ModelPlayground', ModelPlayground)
     app.component('ToonPlayground', ToonPlayground)
+    app.component('SkinStudy', SkinStudy)
   },
 }
