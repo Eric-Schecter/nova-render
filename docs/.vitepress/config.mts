@@ -51,6 +51,9 @@ export default defineConfig({
           { text: '20 · CarConcept showroom', link: '/examples/car-showroom' },
           { text: '21 · Texture binding benchmark', link: '/examples/texture-bindings' },
           { text: '22 · Device capabilities', link: '/examples/capabilities' },
+          { text: '23 · Toon lighting', link: '/examples/toon' },
+          { text: '24 · Skin shading', link: '/examples/skin' },
+          { text: '25 · Hair shading', link: '/examples/hair' },
         ],
       },
       {
