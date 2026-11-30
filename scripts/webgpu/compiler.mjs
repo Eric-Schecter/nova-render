@@ -142,13 +142,13 @@ export async function compile(
           stage + '.spv',
           stage + '.wgsl',
         ],
-        { cwd: dir, timeout: 15000, maxBuffer: 262144 },
+        { cwd: dir, timeout: model ? 90000 : 15000, maxBuffer: 262144 },
       )
       result[stage] = await readFile(wgsl, 'utf8')
     }
     return result
   } catch (e) {
-    throw Error(e.stderr || e.message)
+    throw Error([e.message, e.stderr].filter(Boolean).join("\n"))
   } finally {
     await rm(dir, { recursive: true, force: true })
   }
