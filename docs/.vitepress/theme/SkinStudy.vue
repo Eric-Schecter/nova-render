@@ -7,7 +7,8 @@ const canvas = ref(null)
 const error = ref('')
 const ready = ref(false)
 const radius = ref(1)
-const enabled = ref(true)
+const mode = ref('sss')
+const warmth = ref(0.85)
 const angle = ref(0.8)
 let study,
   observer,
@@ -16,7 +17,13 @@ let study,
   drag = null
 
 function draw() {
-  study?.draw({ radius: enabled.value ? radius.value : 0, angle: angle.value, yaw })
+  study?.draw({
+    mode: mode.value,
+    radius: radius.value,
+    warmth: warmth.value,
+    angle: angle.value,
+    yaw,
+  })
 }
 
 function beginDrag(event) {
@@ -62,13 +69,22 @@ onBeforeUnmount(() => {
       @pointercancel="drag = null"
     />
     <div class="controls" v-if="ready">
-      <label
-        ><input v-model="enabled" type="checkbox" @change="draw" /> Subsurface scattering</label
-      >
-      <label
-        >Radius
-        <input v-model.number="radius" type="range" min=".3" max="2" step=".05" @input="draw"
-      /></label>
+      <label>
+        Shading
+        <select v-model="mode" @change="draw">
+          <option value="pbr">PBR</option>
+          <option value="sss">PBR + SSS</option>
+          <option value="toon">Stylized skin</option>
+        </select>
+      </label>
+      <label v-if="mode === 'sss'">
+        Scatter radius
+        <input v-model.number="radius" type="range" min=".3" max="2" step=".05" @input="draw" />
+      </label>
+      <label v-if="mode === 'toon'">
+        Skin warmth
+        <input v-model.number="warmth" type="range" min="0" max="1" step=".01" @input="draw" />
+      </label>
       <label
         >Key light angle
         <input v-model.number="angle" type="range" min="-2.7" max="2.7" step=".05" @input="draw"

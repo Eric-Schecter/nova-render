@@ -44,6 +44,18 @@ struct LightOut {
   let base = textureSample(albedo, texSampler, i.uv).rgb;
   let l = normalize(s.light.xyz);
   let v = s.eye.xyz;
+  if s.viewport.z > .5 {
+    // Match the ToonSkin preset's half-Lambert band, warm terminator and rim.
+    let warmth = s.viewport.w;
+    let halfLambert = .5 * dot(ng,l) + .5;
+    let band = smoothstep(.30,.62,halfLambert);
+    let shadow = mix(vec3f(.76,.72,.74),vec3f(.92,.58,.54),warmth);
+    let lit = mix(vec3f(1,.99,.98),vec3f(1.06,1,.96),warmth * .65);
+    let term = (halfLambert - .43) / .17;
+    let tint = mix(shadow,lit,band) + vec3f(.14,.032,.022) * exp(-term*term) * warmth;
+    let rim = vec3f(1,.84,.78) * pow(1-clamp(dot(n,v),0,1),3.0) * .22 * .65;
+    return LightOut(vec4f(tint,1), vec4f(rim,1), vec4f(ng,i.clip.z), vec4f(base,1));
+  }
   let h = normalize(l + v);
   let nl = max(dot(n,l), 0.0);
   let nv = max(dot(n,v), .001);

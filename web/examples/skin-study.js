@@ -113,7 +113,7 @@ export async function createSkinStudy(canvas, directory) {
       storeOp: 'store',
     })
     const count = model.vertices.length / modelVertexFloats
-    function draw({ yaw = 0.25, radius = 1, angle = 0.8 } = {}) {
+    function draw({ yaw = 0.25, mode = 'sss', radius = 1, angle = 0.8, warmth = 0.85 } = {}) {
       const pixelRatio = Math.min(2, window.devicePixelRatio || 1)
       const w = Math.round(canvas.clientWidth * pixelRatio),
         h = Math.round(canvas.clientHeight * pixelRatio)
@@ -173,11 +173,11 @@ export async function createSkinStudy(canvas, directory) {
           Math.sin(angle),
           0.48,
           Math.cos(angle),
-          radius,
+          mode === 'sss' ? radius : 0,
           w / h,
           h,
-          0,
-          0,
+          mode === 'toon' ? 1 : 0,
+          warmth,
         ]),
       )
       const encoder = device.createCommandEncoder()

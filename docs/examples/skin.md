@@ -1,25 +1,11 @@
 # Skin shading
 
-## Scanned head
-
 <ClientOnly><SkinStudy /></ClientOnly>
 
-Drag to orbit the Lee Perry-Smith scan. Toggle subsurface scattering under the same lighting and exposure, and turn the key light to compare the nose and cheek transitions. Two separable RGB filters spread diffuse light across nearby skin pixels using depth and normal guides. The scan’s albedo and GGX highlights are applied after filtering to retain fine detail.
+Switch shading modes on the Lee Perry-Smith scan. Drag to orbit; the camera and key light stay in place when you change modes.
 
-This WebGPU study demonstrates the screen-space approximation. It uses a single skin profile and has no thickness-based backlighting.
+- **PBR** shows the baseline lighting, using the scan’s albedo and normal maps with GGX highlights.
+- **PBR + SSS** filters diffuse lighting horizontally and vertically, guided by depth and normals. Albedo and GGX highlights are applied after filtering. This study uses one skin profile.
+- **Stylized skin** uses the Nova `ToonSkin` preset’s wider half-Lambert band, a peach tint at the light terminator, and a warm Fresnel rim. Adjust **Skin warmth** to change the tint.
 
-[Model and texture credit (CC BY 3.0)](../skin-study/LeePerrySmith_License.txt) · [Separable Subsurface Scattering](https://iryoku.com/separable-sss/)
-
-## Stylized skin
-
-<ClientOnly><ToonPlayground kind="skin" /></ClientOnly>
-
-Orbit around the nose and cheeks and vary **Skin warmth**. The default band is `smoothstep(0.30, 0.62, h)`. A Gaussian warmth band centered at `0.43`, with a width parameter of `0.17`, adds peach color along the light terminator. A warm Fresnel rim moves with the camera.
-
-The control is an artistic approximation of subsurface scattering for stylized skin. This control is part of the shared Nova material API.
-
-```js
-const materialLighting = {
-  Skin: { lighting: 'ToonSkin', toon: { skinSSS: 0.85, rimStrength: 0.65 } },
-}
-```
+[Model and texture credit (CC BY 3.0)](../skin-study/LeePerrySmith_License.txt) · [Separable Subsurface Scattering](https://iryoku.com/separable-sss/) · [Nova material API](../api/materials)
