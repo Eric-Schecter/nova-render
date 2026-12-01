@@ -176,7 +176,7 @@ export async function createSkinStudy(canvas, directory) {
           mode === 'sss' ? radius : 0,
           w / h,
           h,
-          mode === 'toon' ? 1 : 0,
+          mode === 'ink' ? 2 : mode === 'toon' ? 1 : 0,
           warmth,
         ]),
       )

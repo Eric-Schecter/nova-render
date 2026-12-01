@@ -54,6 +54,7 @@ export default defineConfig({
           { text: '23 · Toon lighting', link: '/examples/toon' },
           { text: '24 · Skin shading', link: '/examples/skin' },
           { text: '25 · Hair shading', link: '/examples/hair' },
+          { text: '26 · Ink illustration', link: '/examples/npr' },
         ],
       },
       {

@@ -3,11 +3,12 @@ import { ref, onMounted, onBeforeUnmount } from 'vue'
 import { withBase } from 'vitepress'
 import { createSkinStudy } from '../../../web/examples/skin-study.js'
 
+const props = defineProps({ inkStudy: Boolean })
 const canvas = ref(null)
 const error = ref('')
 const ready = ref(false)
 const radius = ref(1)
-const mode = ref('sss')
+const mode = ref(props.inkStudy ? 'ink' : 'sss')
 const warmth = ref(0.85)
 const angle = ref(0.8)
 let study,
@@ -62,7 +63,7 @@ onBeforeUnmount(() => {
   <div class="skin-study">
     <canvas
       ref="canvas"
-      aria-label="Scanned head skin shading comparison"
+      :aria-label="inkStudy ? 'Ink rendering comparison' : 'Scanned head skin shading comparison'"
       @pointerdown="beginDrag"
       @pointermove="orbit"
       @pointerup="drag = null"
@@ -73,8 +74,9 @@ onBeforeUnmount(() => {
         Shading
         <select v-model="mode" @change="draw">
           <option value="pbr">PBR</option>
-          <option value="sss">PBR + SSS</option>
-          <option value="toon">Stylized skin</option>
+          <option v-if="inkStudy" value="ink">Ink illustration</option>
+          <option v-if="!inkStudy" value="sss">PBR + SSS</option>
+          <option v-if="!inkStudy" value="toon">Stylized skin</option>
         </select>
       </label>
       <label v-if="mode === 'sss'">

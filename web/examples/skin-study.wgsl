@@ -44,7 +44,7 @@ struct LightOut {
   let base = textureSample(albedo, texSampler, i.uv).rgb;
   let l = normalize(s.light.xyz);
   let v = s.eye.xyz;
-  if s.viewport.z > .5 {
+  if s.viewport.z > .5 && s.viewport.z < 1.5 {
     // Match the ToonSkin preset's half-Lambert band, warm terminator and rim.
     let warmth = s.viewport.w;
     let halfLambert = .5 * dot(ng,l) + .5;
@@ -111,8 +111,33 @@ fn blur(p: vec2i, axis: vec2i, source: texture_2d<f32>) -> vec4f {
   return blur(vec2i(p.xy),vec2i(1,0),diffuse);
 }
 
+fn inkIllustration(at: vec2i) -> vec4f {
+  let center = textureLoad(guide,at,0);
+  let paper = vec3f(.94,.90,.80);
+  if center.w <= 0 { return vec4f(paper,1); }
+  let light = .5+.5*dot(normalize(center.xyz),normalize(s.light.xyz));
+  let dark = vec3f(.58,.46,.32);
+  let mid = vec3f(.78,.64,.45);
+  let pale = vec3f(.93,.83,.62);
+  let palette = select(select(dark,mid,light > .43),pale,light > .72);
+  let edgeOffsets = array<vec2i,4>(vec2i(-1,0),vec2i(1,0),vec2i(0,-1),vec2i(0,1));
+  let last = vec2i(textureDimensions(guide))-1;
+  var edge = 0.0;
+  for (var i=0; i<4; i++) {
+    let other = textureLoad(guide,clamp(at+edgeOffsets[i],vec2i(0),last),0);
+    let depthEdge = smoothstep(.005,.018,abs(center.w-other.w));
+    let crease = smoothstep(.18,.50,1-dot(center.xyz,other.xyz));
+    edge = max(edge,max(depthEdge,crease));
+  }
+  let hatchA = (at.x+at.y) % 9 == 0 && light < .59;
+  let hatchB = (at.x-at.y) % 11 == 0 && light < .40;
+  let stroke = max(edge,select(0.0,.66,hatchA || hatchB));
+  return vec4f(mix(palette,vec3f(.14,.11,.09),stroke),1);
+}
+
 @fragment fn composite(@builtin(position) p: vec4f) -> @location(0) vec4f {
   let at = vec2i(p.xy);
+  if s.viewport.z > 1.5 { return inkIllustration(at); }
   let c = blur(at,vec2i(0,1),filtered);
   if c.a < .5 { return vec4f(.055,.068,.095,1); }
   let color = max(c.rgb * textureLoad(baseColor,at,0).rgb + textureLoad(specular,at,0).rgb, vec3f(0));
