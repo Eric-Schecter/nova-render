@@ -32,31 +32,104 @@ function valleyScene(directory) {
     [0.24, 0.28, 0.28],
     [0.69, 0.75, 0.76],
   ])
-  for (const side of [-1, 1]) {
-    function point(i, j) {
-      const z = 11 - j * 0.65,
-        d = i * 0.85,
-        x = shore(z) + side * (Math.max(0, 1.5 - Math.max(0, -z - 10) * 0.3) + d)
-      const ridge = Math.max(0, 1 - Math.abs(d - 8 - 2 * Math.sin(z * 0.39)) / 6)
-      const peaks = (3 + 2.5 * Math.abs(Math.sin(z * 0.38 + side))) * ridge
-      const headwall = Math.max(0, -z - 10) * (0.35 + 0.12 * Math.sin(x * 0.68 + z * 0.35))
-      return [x, bankHeight(d) + peaks + headwall, z]
+  // Both banks converge on the same mountain surface at the head of the valley.
+  const ramp = (v) => {
+    const t = Math.max(0, Math.min(1, v))
+    return t * t * (3 - 2 * t)
+  }
+  const channel = (z) => Math.max(0, 1.5 - Math.max(0, -z - 10) * 0.3)
+  function elevation(x, z) {
+    const across = x - shore(z)
+    const side = Math.sign(across)
+    const run = Math.max(0, Math.abs(across) - channel(z))
+    const axis = 10.4 + 1.55 * Math.sin(0.21 * z + side) + 0.75 * Math.sin(0.48 * z)
+    const crest = Math.max(0, 1 - Math.abs(run - axis) / 8.2)
+    const summit = 2.5 + 4.2 * Math.exp(-((z + 9 + side * 3) ** 2) / 44)
+    const drainage = 0.62 * z + 0.8 * run + 0.62 * Math.sin(z * 0.29 + side)
+    const spur = 1 - Math.abs(Math.sin(drainage))
+    const flank = ramp((run - 1.8) / 3) * crest
+    const shoulder = crest * summit + flank * (1.08 * spur - 0.58 * (1 - spur) ** 3)
+    // Intersect sloping planes to form an asymmetric summit, saddle and secondary peak.
+    function peak(cx, cz, h, wx, wz) {
+      const dx = (x - cx) / wx,
+        dz = (z - cz) / wz
+      return (
+        h *
+        Math.max(
+          0,
+          1 -
+            Math.max(Math.abs(dx + 0.36 * dz), Math.abs(0.28 * dx - dz), 0.76 * Math.abs(dx - dz)),
+        )
+      )
     }
-    for (let j = 0; j < 54; j++)
-      for (let i = 0; i < 21; i++) {
-        const a = point(i, j),
-          b = point(i + 1, j),
-          c = point(i, j + 1),
-          d = point(i + 1, j + 1)
-        const slot = a[1] > 5.2 ? 3 : a[1] > 2.4 ? 2 : a[1] > 0.9 ? 1 : 0
+    const massif = Math.max(
+      peak(-4, -23, 9.2, 12, 11),
+      peak(5, -26, 6.8, 10, 9),
+      peak(-12, -20, 6.1, 9, 8),
+    )
+    const folds = 0.48 * Math.sin(0.91 * x + 0.48 * z) + 0.24 * Math.sin(1.45 * x - 0.83 * z)
+    return bankHeight(run) + Math.max(shoulder, massif + ramp(massif / 2) * folds)
+  }
+  function point(side, i, j) {
+    const z = 11 - j * 0.5
+    const x = shore(z) + side * (channel(z) + i * 0.55)
+    const h = 0.14
+    const normal = [
+      elevation(x - h, z) - elevation(x + h, z),
+      2 * h,
+      elevation(x, z - h) - elevation(x, z + h),
+    ]
+    return { position: [x, elevation(x, z), z], normal }
+  }
+  function face(a, b, c, slot) {
+    const first = land.geometry.vertices.length
+    land.tri(a.position, b.position, c.position, slot)
+    const n = land.geometry.vertices[first].normal
+    const steepness = n[1] / Math.hypot(...n)
+    if (steepness > 0.57) {
+      for (const [i, v] of [a, b, c].entries()) land.geometry.vertices[first + i].normal = v.normal
+    }
+  }
+  for (const side of [-1, 1]) {
+    let row = Array.from({ length: 36 }, (_, i) => point(side, i, 0))
+    for (let j = 1; j <= 88; j++) {
+      const next = Array.from({ length: 36 }, (_, i) => point(side, i, j))
+      for (let i = 0; i < 35; i++) {
+        const a = row[i],
+          b = row[i + 1],
+          c = next[i],
+          d = next[i + 1]
+        const y = a.position[1],
+          slot = y > 5.2 ? 3 : y > 2.4 ? 2 : y > 0.9 ? 1 : 0
         if (side > 0) {
-          land.tri(a, b, c, slot)
-          land.tri(c, b, d, slot)
+          face(a, b, c, slot)
+          face(c, b, d, slot)
         } else {
-          land.tri(a, c, b, slot)
-          land.tri(b, c, d, slot)
+          face(a, c, b, slot)
+          face(b, c, d, slot)
         }
       }
+      row = next
+    }
+  }
+  // Close the rising streambed where the valley meets the distant massif.
+  function streambed(z) {
+    const x = shore(z),
+      w = channel(z)
+    return [
+      [x - w, elevation(x - w, z), z],
+      [x, elevation(x, z) - 0.65 * ramp(w), z],
+      [x + w, elevation(x + w, z), z],
+    ]
+  }
+  let previousBed = streambed(-10)
+  for (let j = 43; j <= 52; j++) {
+    const bed = streambed(11 - j * 0.5)
+    for (let i = 0; i < 2; i++) {
+      land.tri(previousBed[i], previousBed[i + 1], bed[i], 2)
+      if (channel(11 - j * 0.5) > 0) land.tri(bed[i], previousBed[i + 1], bed[i + 1], 2)
+    }
+    previousBed = bed
   }
   const water = mesh([[0.065, 0.24, 0.29]])
   Object.assign(water.geometry.materials[0], {
