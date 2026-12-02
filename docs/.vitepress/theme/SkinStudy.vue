@@ -8,7 +8,17 @@ const canvas = ref(null)
 const error = ref('')
 const ready = ref(false)
 const radius = ref(1)
-const mode = ref(props.inkStudy ? 'ink' : 'sss')
+const styles = [
+  ['cel', 'Cel shading'],
+  ['line', 'Technical line art'],
+  ['ink', 'Pencil hatching'],
+  ['manga', 'Manga halftone'],
+  ['watercolor', 'Watercolor'],
+  ['paint', 'Painterly strokes'],
+  ['pixel', 'Pixel palette'],
+  ['paper', 'Cut paper'],
+]
+const mode = ref(props.inkStudy ? 'cel' : 'sss')
 const warmth = ref(0.85)
 const angle = ref(0.8)
 let study,
@@ -63,7 +73,7 @@ onBeforeUnmount(() => {
   <div class="skin-study">
     <canvas
       ref="canvas"
-      :aria-label="inkStudy ? 'Ink rendering comparison' : 'Scanned head skin shading comparison'"
+      :aria-label="inkStudy ? 'NPR style comparison' : 'Scanned head skin shading comparison'"
       @pointerdown="beginDrag"
       @pointermove="orbit"
       @pointerup="drag = null"
@@ -74,7 +84,11 @@ onBeforeUnmount(() => {
         Shading
         <select v-model="mode" @change="draw">
           <option value="pbr">PBR</option>
-          <option v-if="inkStudy" value="ink">Ink illustration</option>
+          <template v-if="inkStudy"
+            ><option v-for="[value, label] in styles" :key="value" :value="value">
+              {{ label }}
+            </option></template
+          >
           <option v-if="!inkStudy" value="sss">PBR + SSS</option>
           <option v-if="!inkStudy" value="toon">Stylized skin</option>
         </select>

@@ -1,3 +1,15 @@
+const shadingModes = [
+  'pbr',
+  'toon',
+  'cel',
+  'line',
+  'ink',
+  'manga',
+  'watercolor',
+  'paint',
+  'pixel',
+  'paper',
+]
 import { loadGLB } from '../src/ModelData.js'
 import { modelVertexFloats } from '../src/ModelVertex.js'
 import shader from './skin-study.wgsl?raw'
@@ -176,7 +188,7 @@ export async function createSkinStudy(canvas, directory) {
           mode === 'sss' ? radius : 0,
           w / h,
           h,
-          mode === 'ink' ? 2 : mode === 'toon' ? 1 : 0,
+          Math.max(0, shadingModes.indexOf(mode)),
           warmth,
         ]),
       )

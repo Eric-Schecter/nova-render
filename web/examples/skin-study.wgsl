@@ -111,33 +111,107 @@ fn blur(p: vec2i, axis: vec2i, source: texture_2d<f32>) -> vec4f {
   return blur(vec2i(p.xy),vec2i(1,0),diffuse);
 }
 
-fn inkIllustration(at: vec2i) -> vec4f {
-  let center = textureLoad(guide,at,0);
-  let paper = vec3f(.94,.90,.80);
-  if center.w <= 0 { return vec4f(paper,1); }
-  let light = .5+.5*dot(normalize(center.xyz),normalize(s.light.xyz));
-  let dark = vec3f(.58,.46,.32);
-  let mid = vec3f(.78,.64,.45);
-  let pale = vec3f(.93,.83,.62);
-  let palette = select(select(dark,mid,light > .43),pale,light > .72);
-  let edgeOffsets = array<vec2i,4>(vec2i(-1,0),vec2i(1,0),vec2i(0,-1),vec2i(0,1));
+fn noise(p: vec2f) -> f32 {
+  return fract(sin(dot(p,vec2f(12.9898,78.233)))*43758.5453);
+}
+
+fn stylize(pixel: vec2i, mode: u32) -> vec4f {
   let last = vec2i(textureDimensions(guide))-1;
-  var edge = 0.0;
-  for (var i=0; i<4; i++) {
-    let other = textureLoad(guide,clamp(at+edgeOffsets[i],vec2i(0),last),0);
-    let depthEdge = smoothstep(.005,.018,abs(center.w-other.w));
-    let crease = smoothstep(.18,.50,1-dot(center.xyz,other.xyz));
-    edge = max(edge,max(depthEdge,crease));
+  let scale = max(1.0, s.viewport.y/540.0);
+  let block = max(1,i32(round(5.0*scale)));
+  var at = pixel;
+  if mode == 8u {
+    at = clamp((at / block)*block + vec2i(block/2),vec2i(0),last);
   }
-  let hatchA = (at.x+at.y) % 9 == 0 && light < .59;
-  let hatchB = (at.x-at.y) % 11 == 0 && light < .40;
-  let stroke = max(edge,select(0.0,.66,hatchA || hatchB));
-  return vec4f(mix(palette,vec3f(.14,.11,.09),stroke),1);
+  let center = textureLoad(guide,at,0);
+  let xy = vec2f(pixel)/scale;
+  let paper = vec3f(.95,.92,.84);
+  var background = paper;
+  switch mode {
+    case 2u { background=vec3f(.80,.87,.95); }
+    case 3u { background=vec3f(.95,.97,.98); }
+    case 5u { background=vec3f(1); }
+    case 6u { background=paper + vec3f((noise(xy)*2-1)*.017); }
+    case 7u { background=vec3f(.27,.36,.38); }
+    case 8u { background=vec3f(.13,.18,.27); }
+    case 9u { background=vec3f(.70,.80,.80); }
+    default {}
+  }
+  if center.w <= 0 {
+    if mode == 9u && textureLoad(guide,clamp(at-vec2i(6,8)*block/5,vec2i(0),last),0).w > 0 {
+      background*=.74;
+    }
+    return vec4f(background,1);
+  }
+  let n = normalize(center.xyz);
+  let lightDir = normalize(s.light.xyz);
+  let light = .5+.5*dot(n,lightDir);
+  let offsets = array<vec2i,4>(vec2i(-1,0),vec2i(1,0),vec2i(0,-1),vec2i(0,1));
+  var outline = 0.0;
+  var crease = 0.0;
+  for (var i=0; i<4; i++) {
+    let other = textureLoad(guide,clamp(at+offsets[i],vec2i(0),last),0);
+    outline = max(outline,select(0.0,1.0,other.w <= 0));
+    if other.w > 0 {
+      crease = max(crease,max(smoothstep(.005,.018,abs(center.w-other.w)),
+        smoothstep(.13,.47,1-dot(n,other.xyz))));
+    }
+  }
+  let ink = vec3f(.12,.09,.085);
+  var color = vec3f(0);
+  switch mode {
+    case 2u {
+      let ramp = select(select(vec3f(.42,.28,.47),vec3f(.87,.54,.48),light>.46),
+        vec3f(1,.81,.64),light>.72);
+      color = mix(ramp,vec3f(1,.92,.80),.16*pow(1-max(dot(n,s.eye.xyz),0),3));
+    }
+    case 3u {
+      let gooch = mix(vec3f(.69,.79,.91),vec3f(1,.89,.70),light);
+      color = mix(gooch,ink,max(outline,.86*crease));
+    }
+    case 4u {
+      let hatchA = fract((xy.x+xy.y)/7.0);
+      let hatchB = fract((xy.x-xy.y)/9.0);
+      let mark = (hatchA < .19 && light < .63) || (hatchB < .14 && light < .42);
+      color = mix(vec3f(.66,.56,.42),paper,light);
+      color = mix(color,ink,max(max(outline,.65*crease),select(0.0,.77,mark)));
+    }
+    case 5u {
+      let rotated = vec2f(xy.x+xy.y,xy.y-xy.x);
+      let radius = mix(.7,.02,smoothstep(.18,.85,light));
+      let dotMask = length(fract(rotated/9.0)-.5) < radius;
+      color = select(vec3f(1),ink,dotMask || outline>.5 || crease>.66);
+    }
+    case 6u {
+      let granulation = noise(floor(xy))*.09 + noise(floor(xy/7))*.06;
+      let pigment = clamp(.87-.84*light+granulation+.22*max(outline,crease),0,1);
+      color = mix(background,mix(vec3f(.26,.38,.58),vec3f(.78,.36,.32),light),pigment);
+    }
+    case 7u {
+      let flow = vec2f(xy.x+xy.y*.37,xy.y-n.x*9.0);
+      let large = noise(floor(flow/vec2f(19,7)));
+      let fine = noise(floor(flow/vec2f(10,3)));
+      let tone = clamp(light+(large-.5)*.22+(fine-.5)*.09,0,1);
+      color = mix(vec3f(.20,.28,.29),vec3f(.95,.69,.36),floor(tone*8)/8);
+    }
+    case 8u {
+      let tone = clamp(floor(light*4),0,3);
+      let palette = array<vec3f,4>(vec3f(.30,.24,.42),vec3f(.55,.35,.53),
+        vec3f(.85,.54,.56),vec3f(1,.79,.57));
+      color = palette[u32(tone)];
+    }
+    default {
+      color = select(select(vec3f(.23,.39,.44),vec3f(.43,.61,.61),light>.47),
+        vec3f(.83,.84,.67),light>.73);
+      color = mix(color,vec3f(1,.95,.77),.56*outline);
+    }
+  }
+  return vec4f(color,1);
 }
 
 @fragment fn composite(@builtin(position) p: vec4f) -> @location(0) vec4f {
   let at = vec2i(p.xy);
-  if s.viewport.z > 1.5 { return inkIllustration(at); }
+  if s.viewport.z > 1.5 { return stylize(at,u32(s.viewport.z)); }
   let c = blur(at,vec2i(0,1),filtered);
   if c.a < .5 { return vec4f(.055,.068,.095,1); }
   let color = max(c.rgb * textureLoad(baseColor,at,0).rgb + textureLoad(specular,at,0).rgb, vec3f(0));
