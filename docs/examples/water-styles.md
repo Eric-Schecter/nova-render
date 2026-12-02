@@ -2,4 +2,4 @@
 
 <ClientOnly><EnvironmentStudy :scene="1" label="Water comparison" /></ClientOnly>
 
-Compare Fresnel reflection over a layered wave surface with stepped teal bands and drawn highlights. The waves and viewpoint stay fixed.
+Switch the wave geometry and shading independently. Both surfaces share four wave components, the same analytic normals, a fixed low camera and a side-back sun. Gerstner displacement raises and shifts the mesh so crests can hide the water behind them.

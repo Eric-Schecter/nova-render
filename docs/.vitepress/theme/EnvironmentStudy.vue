@@ -8,6 +8,7 @@ const props = defineProps({
 })
 const canvas = ref(null)
 const stylized = ref(false)
+const geometric = ref(false)
 const ready = ref(false)
 const error = ref('')
 let study
@@ -15,7 +16,12 @@ let observer
 let disposed = false
 
 function draw() {
-  study?.draw(stylized.value)
+  study?.draw(stylized.value, geometric.value)
+}
+
+function chooseGeometry(value) {
+  geometric.value = value
+  draw()
 }
 
 function choose(value) {
@@ -55,6 +61,21 @@ onBeforeUnmount(() => {
       </button>
       <button type="button" :disabled="!ready" :aria-pressed="stylized" @click="choose(true)">
         NPR
+      </button>
+    </div>
+    <div v-if="scene === 1" class="controls" role="group" aria-label="Wave geometry">
+      <button
+        v-for="option in [
+          { value: false, label: 'Flat normal waves' },
+          { value: true, label: 'Gerstner geometry' },
+        ]"
+        :key="option.label"
+        type="button"
+        :disabled="!ready"
+        :aria-pressed="geometric === option.value"
+        @click="chooseGeometry(option.value)"
+      >
+        {{ option.label }}
       </button>
     </div>
     <canvas ref="canvas" :aria-label="label" />

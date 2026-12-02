@@ -3,6 +3,7 @@ struct Study {
   height: f32,
   scene: u32,
   stylized: u32,
+  geometric: u32,
 }
 @group(0) @binding(0) var<uniform> study: Study;
 
@@ -29,9 +30,13 @@ fn fbm(p: vec2f) -> f32 {
   return .58*noise(p) + .28*noise(p*2.13+9) + .14*noise(p*4.27-6);
 }
 
+fn sunDirection() -> vec3f {
+  return select(SUN,normalize(vec3f(-.53,.18,.84)),study.scene==1u);
+}
+
 fn sky(d: vec3f, stylized: bool) -> vec3f {
   let elevation = max(d.y,0.0);
-  let sunAngle = clamp(dot(d,SUN),0.0,1.0);
+  let sunAngle = clamp(dot(d,sunDirection()),0.0,1.0);
   let horizon = vec3f(.75,.76,.72);
   let zenith = vec3f(.12,.36,.64);
   var color = mix(horizon,zenith,pow(elevation,.48));
@@ -71,20 +76,69 @@ fn pbr(base: vec3f, n: vec3f, v: vec3f, rough: f32) -> vec3f {
     + (base*.28+spec)*nl*vec3f(2,1.77,1.44);
 }
 
-fn water(origin: vec3f, d: vec3f, stylized: bool) -> vec3f {
-  let t = -origin.y/d.y;
-  let p = origin.xz+t*d.xz;
-  let waveA = dot(p,vec2f(1.3,1.9));
-  let waveB = dot(p,vec2f(-2.7,1.2));
-  let waveC = dot(p,vec2f(5.2,-3.7));
+const WATER_EYE = vec3f(0,.88,-5);
+const WATER_FIELD = .36;
+// Grid coordinates are dimensionless; the wave vectors below are in radians per metre.
+struct WaterSurface { position: vec3f, normal: vec3f }
+fn waveSurface(p: vec2f) -> WaterSurface {
+  let wave = array(vec2f(.48,1.03),vec2f(-1.12,.66),vec2f(2.4,1.83),vec2f(-4.4,2.6));
+  let amplitude = array(.48,.20,.065,.022);
+  let phase = array(.82,-1.6,.28,1.85);
+  var position = vec3f(p.x,0,p.y);
+  var tx = vec3f(1,0,0);
+  var tz = vec3f(0,0,1);
+  for (var i=0u;i<4u;i++) {
+    let k = wave[i];
+    let w = normalize(k);
+    let theta = dot(p,k)+phase[i];
+    let a = amplitude[i];
+    let displacement = vec3f(.59*w.x*cos(theta),sin(theta),.59*w.y*cos(theta));
+    let derivative = vec3f(-.59*w.x*sin(theta),cos(theta),-.59*w.y*sin(theta));
+    position += a*displacement;
+    tx += a*k.x*derivative;
+    tz += a*k.y*derivative;
+  }
+  return WaterSurface(position,normalize(cross(tz,tx)));
+}
+
+struct WaterVertex {
+  @builtin(position) clip: vec4f,
+  @location(0) param: vec2f,
+  @location(1) world: vec3f,
+}
+
+@vertex fn waterVertex(@builtin(vertex_index) id: u32) -> WaterVertex {
+  let column = id%321u;
+  let row = id/321u;
+  let u = f32(column)/320;
+  let v = f32(row)/256;
+  let z = .18 + 118*v*v;
+  let span = 1.4 + z*WATER_FIELD*study.width/study.height;
+  let p = WATER_EYE.xz + vec2f((2*u-1)*span,z);
+  let surface = waveSurface(p);
+  let world = select(vec3f(p.x,0,p.y),surface.position,study.geometric!=0u);
+  let delta = world-WATER_EYE;
+  let forward = normalize(vec3f(0,-.035,1));
+  let up = normalize(vec3f(0,1,.035));
+  let depth = dot(delta,forward);
+  let clip = vec4f(-delta.x*study.height/(study.width*WATER_FIELD),dot(delta,up)/WATER_FIELD,
+    depth*1.00025-.03,depth);
+  return WaterVertex(clip,p,world);
+}
+
+@fragment fn waterFragment(input: WaterVertex) -> @location(0) vec4f {
+  let stylized = study.stylized!=0u;
+  let p = input.param;
+  let t = distance(input.world,WATER_EYE);
+  let d = normalize(input.world-WATER_EYE);
   let detail = 1-smoothstep(10.0,46.0,t);
-  let slope = .11*cos(waveA)*vec2f(1.3,1.9)*(1-smoothstep(35.0,88.0,t)) +
-    (.037*cos(waveB)*vec2f(-2.7,1.2) + .013*cos(waveC)*vec2f(5.2,-3.7))*detail;
-  let n = normalize(vec3f(-slope.x,1,-slope.y));
+  let n = normalize(mix(waveSurface(p).normal,vec3f(0,1,0),smoothstep(18.0,86.0,t)));
+  let waveA = dot(p,vec2f(.48,1.03))+.82;
+  let waveB = dot(p,vec2f(-1.12,.66))-1.6;
   let reflected = reflect(d,n);
   let fresnel = .02 + .98*pow(1-clamp(dot(n,-d),0.0,1.0),5.0);
   let transmitted = mix(vec3f(.045,.31,.29),vec3f(.011,.12,.19),smoothstep(1.0,24.0,t));
-  let sparkle = pow(max(dot(reflected,SUN),0.0),310.0);
+  let sparkle = pow(max(dot(reflected,sunDirection()),0.0),310.0);
   var color = mix(transmitted,sky(reflected,false),fresnel) + sparkle*vec3f(1.7,1.26,.68);
   if stylized {
     let band = smoothstep(.27,.32,n.z + .28) * .38 + smoothstep(.53,.57,n.z+.28)*.30;
@@ -94,7 +148,8 @@ fn water(origin: vec3f, d: vec3f, stylized: bool) -> vec3f {
     let foam = (1-smoothstep(.047,.12,stroke))*smoothstep(.23,.42,noise(p*.8));
     color = mix(color,vec3f(.65,.89,.82),foam*.54*detail + smoothstep(.43,.74,sparkle)*.46);
   }
-  return mix(color,sky(d,stylized),smoothstep(35.0,130.0,t)*.95);
+  color = mix(color,sky(d,stylized),smoothstep(35.0,114.0,t));
+  return displayColor(color);
 }
 
 fn terrain(p: vec2f) -> f32 {
@@ -240,10 +295,9 @@ fn ray(eye: vec3f,aim: vec3f,uv: vec2f,field: f32) -> vec3f {
       color = sky(ray(vec3f(0),vec3f(-.33,.28,1),uv,.43),stylized);
     }
     case 1u: {
-      let eye = vec3f(0,2.2,-5);
-      let d = ray(eye,vec3f(-.4,1.1,7),uv,.42);
+      let d = ray(WATER_EYE,WATER_EYE+vec3f(0,-.035,1),uv,WATER_FIELD);
       color = sky(d,stylized);
-      if d.y<-.001 { color = water(eye,d,stylized); }
+
     }
     case 2u: {
       let eye = vec3f(-13,3, -3);
@@ -254,6 +308,10 @@ fn ray(eye: vec3f,aim: vec3f,uv: vec2f,field: f32) -> vec3f {
       color = grove(eye,ray(eye,vec3f(0,1.58,4),uv,.36),stylized);
     }
   }
+  return displayColor(color);
+}
+
+fn displayColor(color: vec3f) -> vec4f {
   let graded = color/(.86+color*.32);
   return vec4f(pow(clamp(graded,vec3f(0),vec3f(1)),vec3f(0.45454545)),1);
 }
