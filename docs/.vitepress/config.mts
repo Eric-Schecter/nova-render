@@ -55,6 +55,10 @@ export default defineConfig({
           { text: '24 · Skin shading', link: '/examples/skin' },
           { text: '25 · Hair shading', link: '/examples/hair' },
           { text: '26 · NPR styles', link: '/examples/npr' },
+          { text: '27 · Sky', link: '/examples/sky-styles' },
+          { text: '28 · Water', link: '/examples/water-styles' },
+          { text: '29 · Mountains', link: '/examples/mountain-styles' },
+          { text: '30 · Trees and grass', link: '/examples/vegetation-styles' },
         ],
       },
       {
