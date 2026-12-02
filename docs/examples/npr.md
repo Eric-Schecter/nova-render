@@ -2,7 +2,7 @@
 
 <ClientOnly><SkinStudy ink-study /></ClientOnly>
 
-Compare PBR with eight stylized treatments on the same Lee Perry-Smith scan. Drag to orbit and move the key light. Changing styles preserves the model, camera, and light.
+Compare PBR with eight stylized treatments on the Lee Perry-Smith scan. Local previews with the Lunaria asset also offer an anime portrait. Drag to orbit and move the key light. Changing styles preserves the model, camera, and light.
 
 - **Cel shading** uses three colored light bands and a soft rim.
 - **Technical line art** uses cool-to-warm shading and depth and normal edges.

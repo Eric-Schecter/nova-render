@@ -5,6 +5,7 @@ struct Settings {
 @group(0) @binding(1) var albedo: texture_2d<f32>;
 @group(0) @binding(2) var normalMap: texture_2d<f32>;
 @group(0) @binding(3) var texSampler: sampler;
+@group(0) @binding(9) var<uniform> materialTint: vec4f;
 
 struct VertexOut {
   @builtin(position) clip: vec4f,
@@ -18,7 +19,7 @@ struct VertexOut {
 ) -> VertexOut {
   return VertexOut(vec4f(dot(p, s.right.xyz) * s.right.w,
     (dot(p, s.up.xyz) + s.up.w) * s.right.w * s.viewport.x,
-    0.5 - dot(p, s.eye.xyz) * 0.2, 1.0), p, n, vec2f(uv.x, 1.0 - uv.y));
+    0.5 - dot(p, s.eye.xyz) * 0.2, 1.0), p, n, uv);
 }
 
 struct LightOut {
@@ -30,18 +31,19 @@ struct LightOut {
 
 @fragment fn light(i: VertexOut) -> LightOut {
   let ng = normalize(i.normal);
+  let uv = vec2f(i.uv.x, mix(i.uv.y, 1.0-i.uv.y, materialTint.w));
   let dx = dpdx(i.point);
   let dy = dpdy(i.point);
-  let tx = dpdx(i.uv);
-  let ty = dpdy(i.uv);
+  let tx = dpdx(uv);
+  let ty = dpdy(uv);
   let a = cross(dy, ng);
   let b = cross(ng, dx);
   let t = a * tx.x + b * ty.x;
   let bt = a * tx.y + b * ty.y;
   let inv = inverseSqrt(max(max(dot(t,t), dot(bt,bt)), 1e-12));
-  let bump = textureSample(normalMap, texSampler, i.uv).xyz * 2.0 - vec3f(1);
+  let bump = textureSample(normalMap, texSampler, uv).xyz * 2.0 - vec3f(1);
   let n = normalize((t * bump.x + bt * bump.y) * inv * .38 + ng * bump.z);
-  let base = textureSample(albedo, texSampler, i.uv).rgb;
+  let base = textureSample(albedo, texSampler, uv).rgb * materialTint.rgb;
   let l = normalize(s.light.xyz);
   let v = s.eye.xyz;
   if s.viewport.z > .5 && s.viewport.z < 1.5 {
@@ -161,9 +163,9 @@ fn stylize(pixel: vec2i, mode: u32) -> vec4f {
   var color = vec3f(0);
   switch mode {
     case 2u {
-      let ramp = select(select(vec3f(.42,.28,.47),vec3f(.87,.54,.48),light>.46),
-        vec3f(1,.81,.64),light>.72);
-      color = mix(ramp,vec3f(1,.92,.80),.16*pow(1-max(dot(n,s.eye.xyz),0),3));
+      let albedo = sqrt(clamp(textureLoad(baseColor,at,0).rgb,vec3f(0),vec3f(1)));
+      let shade = select(select(.48,.77,light>.46),1.0,light>.72);
+      color = mix(albedo*shade,vec3f(1,.92,.80),.16*pow(1-max(dot(n,s.eye.xyz),0),3));
     }
     case 3u {
       let gooch = mix(vec3f(.69,.79,.91),vec3f(1,.89,.70),light);

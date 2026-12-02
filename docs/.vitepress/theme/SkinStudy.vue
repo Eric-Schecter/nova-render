@@ -7,6 +7,10 @@ const props = defineProps({ inkStudy: Boolean })
 const canvas = ref(null)
 const error = ref('')
 const ready = ref(false)
+const model = ref('scan')
+const portraitAvailable = ref(false)
+const loadingPortrait = ref(false)
+let activeModel = 'scan'
 const radius = ref(1)
 const styles = [
   ['cel', 'Cel shading'],
@@ -29,12 +33,30 @@ let study,
 
 function draw() {
   study?.draw({
+    model: activeModel,
     mode: mode.value,
     radius: radius.value,
     warmth: warmth.value,
     angle: angle.value,
     yaw,
   })
+}
+
+async function changeModel() {
+  loadingPortrait.value = true
+  error.value = ''
+  try {
+    if (model.value === 'anime') await study.loadPortrait(withBase('/toon-study/lunaria.glb'))
+    if (disposed) return
+    activeModel = model.value
+    draw()
+  } catch (e) {
+    if (disposed) return
+    model.value = activeModel
+    error.value = e.message
+  } finally {
+    loadingPortrait.value = false
+  }
 }
 
 function beginDrag(event) {
@@ -58,6 +80,12 @@ onMounted(async () => {
     observer.observe(canvas.value)
     draw()
     ready.value = true
+    if (props.inkStudy && ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)) {
+      const response = await fetch(withBase('/toon-study/lunaria.glb'), { method: 'HEAD' })
+      if (!disposed)
+        portraitAvailable.value =
+          response.ok && !response.headers.get('content-type')?.includes('text/html')
+    }
   } catch (e) {
     if (!disposed) error.value = e.message
   }
@@ -80,6 +108,13 @@ onBeforeUnmount(() => {
       @pointercancel="drag = null"
     />
     <div class="controls" v-if="ready">
+      <label v-if="portraitAvailable">
+        Model
+        <select v-model="model" :disabled="loadingPortrait" @change="changeModel">
+          <option value="scan">Lee Perry-Smith scan</option>
+          <option value="anime">Lunaria · anime portrait</option>
+        </select>
+      </label>
       <label>
         Shading
         <select v-model="mode" @change="draw">
@@ -107,7 +142,7 @@ onBeforeUnmount(() => {
       /></label>
     </div>
     <p v-if="error" role="alert">{{ error }}</p>
-    <p v-else-if="!ready" role="status">Loading scan…</p>
+    <p v-else-if="!ready || loadingPortrait" role="status">Loading scan…</p>
   </div>
 </template>
 
