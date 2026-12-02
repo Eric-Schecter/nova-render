@@ -278,19 +278,43 @@ fn terrain(p: vec2f) -> f32 {
   let farRidge = max(0.,1-abs(p.x-24+sin(p.y*.11)*5)*.087);
   let detail = fbm(p*.42);
   let summit = .54 + .26*sin(p.y*.36) + detail*.42;
-  return .45*detail + pow(crest,1.34)*summit*7.2
+  let base = .45*detail + pow(crest,1.34)*summit*7.2
     + pow(farRidge,1.15)*(4.0+2.6*sin(p.y*.16)+detail*3);
+  if study.detailed == 0u { return base; }
+  // Spurs run downhill from the winding crest. Their troughs cut into the flank.
+  let run = abs(p.x-ridge);
+  let drainage = p.y*.92 + run*.58 + .65*sin(p.y*.66) + (detail-.5)*1.7;
+  let spur = 1.-abs(sin(drainage));
+  let gully = exp(-10.*spur*spur);
+  let folded = 1.-abs(sin(p.y*.82 + detail*2.1 + sin(p.y*.47)));
+  let uplift = crest*(.91*folded + .43*spur);
+  let incision = crest*smoothstep(.3,3.,run)*(.79*gully+.38*sin(2.*drainage));
+  let bedding = base*4.1 + p.y*.64 + .30*sin(p.x*.61);
+  return base + uplift-incision + crest*.14*tanh(3.*sin(bedding));
 }
 
 fn mountain(origin: vec3f,d: vec3f,stylized: bool) -> vec3f {
   var t = .2;
   var hit = false;
+  var previous = t;
   var p = origin;
-  for (var i=0;i<105;i++) {
+  for (var i=0;i<select(105,180,study.detailed!=0u);i++) {
     p = origin+d*t;
     let gap = p.y-terrain(p.xz);
-    if gap < .022 { hit = true; break; }
-    t += clamp(gap*.43,.045,1.6);
+    if gap < .022 {
+      if study.detailed != 0u {
+        for (var j=0;j<6;j++) {
+          let mid = (previous+t)*.5;
+          let q = origin+d*mid;
+          if q.y-terrain(q.xz)<.022 { t=mid; } else { previous=mid; }
+        }
+        p = origin+d*t;
+      }
+      hit = true;
+      break;
+    }
+    previous = t;
+    t += clamp(gap*select(.43,.25,study.detailed!=0u),select(.045,.035,study.detailed!=0u),1.6);
     if t>76 { break; }
   }
   if !hit { return sky(d,stylized); }
@@ -298,8 +322,15 @@ fn mountain(origin: vec3f,d: vec3f,stylized: bool) -> vec3f {
   let n = normalize(vec3f(terrain(p.xz-vec2f(e,0))-terrain(p.xz+vec2f(e,0)),
     2*e,terrain(p.xz-vec2f(0,e))-terrain(p.xz+vec2f(0,e))));
   let grain = fbm(p.xz*1.4);
-  let snow = smoothstep(3.55,4.15,p.y + n.y*.68 + grain*.72);
-  let stone = mix(vec3f(.19,.22,.24),vec3f(.39,.38,.33),grain);
+  var snow = smoothstep(3.55,4.15,p.y + n.y*.68 + grain*.72);
+  var stone = mix(vec3f(.19,.22,.24),vec3f(.39,.38,.33),grain);
+  var bedTone = 1.;
+  if study.detailed != 0u {
+    let bed = sin(p.y*5.7 + p.z*.83 + .9*sin(p.x*.61) + 1.9*grain);
+    bedTone = .86+.22*smoothstep(-.48,.36,bed);
+    stone *= bedTone;
+    snow *= smoothstep(.42,.90,n.y + .12*(grain-.5));
+  }
   let meadow = vec3f(.22,.26,.11) * (.65 + .55*grain);
   let rock = mix(meadow,stone,smoothstep(1.,2.75,p.y));
   var color = pbr(mix(rock,vec3f(.82,.89,.94),snow),n,-d,.76);
@@ -307,7 +338,7 @@ fn mountain(origin: vec3f,d: vec3f,stylized: bool) -> vec3f {
     let shade = max(0.0,dot(n,SUN));
     let planes = .53 + .22*smoothstep(.26,.31,shade) + .25*smoothstep(.61,.65,shade);
     let paint = mix(vec3f(.22,.36,.23),vec3f(.36,.41,.49),smoothstep(1.7,2.2,p.y));
-    color = mix(paint,vec3f(.95,.97,.85),smoothstep(.39,.58,snow))*planes;
+    color = mix(paint*bedTone,vec3f(.95,.97,.85),smoothstep(.39,.58,snow))*planes;
   }
   return mix(color,mix(sky(d,stylized),vec3f(.54,.65,.72),.52),1-exp(-t*.016));
 }
@@ -472,8 +503,8 @@ fn ray(eye: vec3f,aim: vec3f,uv: vec2f,field: f32) -> vec3f {
 
     }
     case 2u: {
-      let eye = vec3f(-13,3, -3);
-      color = mountain(eye,ray(eye,vec3f(10,3.5,1.4),uv,.32),stylized);
+      let eye = select(vec3f(-13,3,-3),vec3f(-1.9,3.25,-1.4),study.low!=0u);
+      color = mountain(eye,ray(eye,select(vec3f(10,3.5,1.4),vec3f(6.8,4.6,2.3),study.low!=0u),uv,.32),stylized);
     }
     default: {
       let eye = groveEye();

@@ -2,4 +2,4 @@
 
 <ClientOnly><EnvironmentStudy :scene="2" label="Mountains comparison" /></ClientOnly>
 
-Compare rough rock and snow under dielectric lighting with a limited palette and stepped slope lighting. Both versions render the same procedural terrain.
+Compare the simple terrain with ridges, gullies and exposed rock strata under the same side light. Use Distant for the skyline and Close for the slope. Both cameras support PBR and NPR.

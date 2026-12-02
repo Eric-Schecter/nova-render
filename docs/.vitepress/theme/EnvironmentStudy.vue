@@ -138,6 +138,22 @@ onBeforeUnmount(() => {
         {{ option.label }}
       </button>
     </div>
+    <div v-if="scene === 2" class="controls">
+      <label
+        >Terrain
+        <select v-model="detailed" @change="draw">
+          <option :value="false">Simple</option>
+          <option :value="true">Ridged</option>
+        </select></label
+      >
+      <label
+        >Camera
+        <select v-model="low" @change="draw">
+          <option :value="false">Distant</option>
+          <option :value="true">Close</option>
+        </select></label
+      >
+    </div>
     <div v-if="scene === 3" class="controls">
       <label
         >Vegetation
