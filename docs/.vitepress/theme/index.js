@@ -1,3 +1,4 @@
+import ValleyStudy from "./ValleyStudy.vue"
 import EnvironmentStudy from './EnvironmentStudy.vue'
 import SkinStudy from './SkinStudy.vue'
 import ToonPlayground from './ToonPlayground.vue'
@@ -37,5 +38,6 @@ export default {
     app.component('ToonPlayground', ToonPlayground)
     app.component('SkinStudy', SkinStudy)
     app.component('EnvironmentStudy', EnvironmentStudy)
+    app.component('ValleyStudy', ValleyStudy)
   },
 }
