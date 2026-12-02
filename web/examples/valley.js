@@ -283,10 +283,60 @@ function valleyScene(directory) {
       fy * ((1 - fx) * image[k + mapSize * 4] + fx * image[k + mapSize * 4 + 4])
     )
   }
-  function chips(x, z) {
-    const bend = 0.55 * Math.sin(5.1 * x - 3.7 * z) + 0.31 * Math.sin(8.4 * z + 0.8 * x)
-    return 0.0028 * Math.sin(37 * x + 17 * z + bend * 3) + 0.0017 * Math.sin(23 * x - 44 * z + bend)
+  function stoneHash(i, j) {
+    let n = Math.imul(i, 374761393) + Math.imul(j, 668265263)
+    n = Math.imul(n ^ (n >>> 13), 1274126177)
+    return ((n ^ (n >>> 16)) >>> 0) / 4294967296
   }
+  function rockNoise(x, z) {
+    const i = Math.floor(x),
+      j = Math.floor(z),
+      u = ramp(x - i),
+      v = ramp(z - j)
+    return (
+      (1 - v) * ((1 - u) * stoneHash(i, j) + u * stoneHash(i + 1, j)) +
+      v * ((1 - u) * stoneHash(i, j + 1) + u * stoneHash(i + 1, j + 1))
+    )
+  }
+  // Two oblique joint sets offset the strata. Vary the displacement and
+  // weathering on each slab so a joint doesn't read as a continuous dark line.
+  function rockProfile(x, z) {
+    const warp = rockNoise(1.8 * x, 0.95 * z) - 0.5
+    const cross = x * 0.89 + z * 0.54 + 0.48 * warp
+    const oblique = z * 0.73 - x * 0.28 + 0.32 * rockNoise(0.9 * x, 1.6 * z)
+    const slab = Math.floor(cross),
+      block = Math.floor(oblique)
+    const throwHeight = 0.44 * stoneHash(slab, block) + 0.33 * stoneHash(slab, 5)
+    const dip = x * 0.68 + z * 0.91 + 0.28 * warp + throwHeight
+    const layer = dip * 2.65 + 0.72 * rockNoise(x * 1.12 + 7, z * 0.86),
+      line = Math.floor(layer),
+      phase = layer - line
+    const lip = 0.24 + 0.47 * stoneHash(line, 13)
+    const continuity = ramp((rockNoise(x * 1.4 + 8, z * 1.3) - 0.17) / 0.58)
+    const groove = Math.exp(-((phase - lip) ** 2) / 0.007) * continuity
+    const distance = Math.min(
+      Math.abs(cross - Math.round(cross)),
+      Math.abs(oblique - Math.round(oblique)) * 1.3,
+    )
+    const joint = (1 - ramp(distance / 0.052)) * (0.22 + 0.78 * rockNoise(x * 1.7, z * 1.7 + 4))
+    const grit = rockNoise(x * 15, z * 14) - 0.5
+    return (
+      0.007 * (stoneHash(line, 31) - 0.5) +
+      0.008 * (stoneHash(slab, block) - 0.5) -
+      0.012 * groove -
+      0.013 * joint +
+      0.007 * grit
+    )
+  }
+  const stride = mapSize + 2
+  const profile = new Float32Array(stride * stride)
+  const spacing = tileExtent / mapSize
+  for (let j = 0; j < stride; j++)
+    for (let i = 0; i < stride; i++)
+      profile[j * stride + i] = rockProfile(
+        tileMinX + (i - 0.5) * spacing,
+        tileMinZ + (j - 0.5) * spacing,
+      )
   for (let row = 0; row < mapSize; row++)
     for (let col = 0; col < mapSize; col++) {
       const h = tileExtent / mapSize,
@@ -307,19 +357,16 @@ function valleyScene(directory) {
         ramp((y - 0.9 + 1.6 * (1 - up)) / 1.9) *
         (1 - ramp((y - 3) / 1.6))
       const k = (row * mapSize + col) * 4
-      const grain =
-        1 -
-        mask *
-          (0.045 +
-            0.043 * Math.sin(33 * x + 11 * z + 3 * Math.sin(z * 4)) * Math.sin(21 * z - 12 * x))
+      const at = (row + 1) * stride + col + 1
+      const grain = 1 + mask * (2.8 * profile[at] - 0.027)
       for (let c = 0; c < 3; c++)
-        tileColor[k + c] = Math.round(grain * sampleWorld(pixels, x, z, c))
+        tileColor[k + c] = Math.min(255, Math.round(grain * sampleWorld(pixels, x, z, c)))
       const nx =
         (sampleWorld(normals, x, z, 0) - 128) / 127 +
-        (mask * (chips(x - h, z) - chips(x + h, z))) / (2 * h)
+        (mask * (profile[at - 1] - profile[at + 1])) / (2 * h)
       const ny =
         (sampleWorld(normals, x, z, 1) - 128) / 127 +
-        (mask * (chips(x, z - h) - chips(x, z + h))) / (2 * h)
+        (mask * (profile[at - stride] - profile[at + stride])) / (2 * h)
       const nz = (sampleWorld(normals, x, z, 2) - 128) / 127,
         length = Math.hypot(nx, ny, nz)
       tileNormal.set(
