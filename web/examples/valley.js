@@ -164,6 +164,7 @@ function valleyScene(directory) {
       row = next
     }
   }
+  const bankVertexCount = land.geometry.vertices.length
   // Close the rising streambed where the valley meets the distant massif.
   function streambed(z) {
     const x = shore(z),
@@ -263,6 +264,95 @@ function valleyScene(directory) {
           land.geometry.vertices[v].color = [tone * 1.08, tone, tone * 0.88, 1]
       }
     }
+  // A local tile keeps the global atlas resolution and the baked rock contacts intact.
+  const tileMinX = 3,
+    tileMinZ = -11,
+    tileExtent = 12
+  const tileColor = new Uint8Array(pixels.length),
+    tileNormal = new Uint8Array(normals.length)
+  function sampleWorld(image, x, z, channel) {
+    const u = ((x + 24) * mapSize) / extent - 0.5,
+      v = ((z + 34) * mapSize) / extent - 0.5
+    const i = Math.floor(u),
+      j = Math.floor(v),
+      fx = u - i,
+      fy = v - j
+    const k = (j * mapSize + i) * 4 + channel
+    return (
+      (1 - fy) * ((1 - fx) * image[k] + fx * image[k + 4]) +
+      fy * ((1 - fx) * image[k + mapSize * 4] + fx * image[k + mapSize * 4 + 4])
+    )
+  }
+  function chips(x, z) {
+    const bend = 0.55 * Math.sin(5.1 * x - 3.7 * z) + 0.31 * Math.sin(8.4 * z + 0.8 * x)
+    return 0.0028 * Math.sin(37 * x + 17 * z + bend * 3) + 0.0017 * Math.sin(23 * x - 44 * z + bend)
+  }
+  for (let row = 0; row < mapSize; row++)
+    for (let col = 0; col < mapSize; col++) {
+      const h = tileExtent / mapSize,
+        x = tileMinX + (col + 0.5) * h,
+        z = tileMinZ + (row + 0.5) * h
+      const y = elevation(x, z),
+        up =
+          1 /
+          Math.hypot(1, (elevation(x + 0.12, z) - y) / 0.12, (elevation(x, z + 0.12) - y) / 0.12)
+      const margin = Math.min(
+        x - tileMinX,
+        z - tileMinZ,
+        tileMinX + tileExtent - x,
+        tileMinZ + tileExtent - z,
+      )
+      const mask =
+        ramp((margin - 1) / 0.7) *
+        ramp((y - 0.9 + 1.6 * (1 - up)) / 1.9) *
+        (1 - ramp((y - 3) / 1.6))
+      const k = (row * mapSize + col) * 4
+      const grain =
+        1 -
+        mask *
+          (0.045 +
+            0.043 * Math.sin(33 * x + 11 * z + 3 * Math.sin(z * 4)) * Math.sin(21 * z - 12 * x))
+      for (let c = 0; c < 3; c++)
+        tileColor[k + c] = Math.round(grain * sampleWorld(pixels, x, z, c))
+      const nx =
+        (sampleWorld(normals, x, z, 0) - 128) / 127 +
+        (mask * (chips(x - h, z) - chips(x + h, z))) / (2 * h)
+      const ny =
+        (sampleWorld(normals, x, z, 1) - 128) / 127 +
+        (mask * (chips(x, z - h) - chips(x, z + h))) / (2 * h)
+      const nz = (sampleWorld(normals, x, z, 2) - 128) / 127,
+        length = Math.hypot(nx, ny, nz)
+      tileNormal.set(
+        [128 + (127 * nx) / length, 128 + (127 * ny) / length, 128 + (127 * nz) / length, 255],
+        k,
+      )
+      tileColor[k + 3] = 255
+    }
+  const slot =
+    land.geometry.materials.push({
+      ...land.geometry.materials[0],
+      baseColorTexture: { width: mapSize, height: mapSize, pixels: tileColor },
+      normalTexture: { width: mapSize, height: mapSize, pixels: tileNormal },
+    }) - 1
+  for (let i = 0; i < bankVertexCount; i += 3) {
+    const tri = land.geometry.vertices.slice(i, i + 3)
+    if (
+      !tri.every(
+        ({ position: [x, , z] }) =>
+          x >= tileMinX &&
+          x <= tileMinX + tileExtent &&
+          z >= tileMinZ &&
+          z <= tileMinZ + tileExtent,
+      )
+    )
+      continue
+    land.geometry.triangleMaterials[i / 3] = slot
+    for (const vertex of tri)
+      vertex.uv = [
+        (vertex.position[0] - tileMinX) / tileExtent,
+        (vertex.position[2] - tileMinZ) / tileExtent,
+      ]
+  }
   const water = mesh([[0.065, 0.24, 0.29]])
   Object.assign(water.geometry.materials[0], {
     baseColor: [0.04, 0.2, 0.24, 0.58],
@@ -365,7 +455,7 @@ export async function createValley(canvas, directory) {
     let mirrorEnabled = true,
       shadowEnabled = true
     return {
-      async draw(t, shadows = true, mirrors = true) {
+      async draw(t, shadows = true, mirrors = true, close = false) {
         if (mirrors !== mirrorEnabled) {
           await renderer.setScene(assets, mirrors ? instances : withoutMirrors)
           mirrorEnabled = mirrors
@@ -380,13 +470,23 @@ export async function createValley(canvas, directory) {
           playing: false,
           loop: true,
         })
-        renderer.setCamera({
-          target: [0.6 + 0.4 * Math.cos(t * 0.5), 0.85 + t * 0.2, -1.2 - t * 0.65],
-          yaw: 16 - t * 1.8,
-          pitch: 7 + t * 0.45,
-          distance: 6 + t * 0.47,
-          exposure: 1,
-        })
+        renderer.setCamera(
+          close
+            ? {
+                target: [8, 1.7, -4 + (6 - t) * 0.09],
+                yaw: -75 + (6 - t) * 1.6,
+                pitch: 11,
+                distance: 3.5,
+                exposure: 1,
+              }
+            : {
+                target: [0.6 + 0.4 * Math.cos(t * 0.5), 0.85 + t * 0.2, -1.2 - t * 0.65],
+                yaw: 16 - t * 1.8,
+                pitch: 7 + t * 0.45,
+                distance: 6 + t * 0.47,
+                exposure: 1,
+              },
+        )
         await renderer.drawFrame()
         await renderer.waitIdle()
       },
