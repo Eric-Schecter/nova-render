@@ -2,7 +2,8 @@
 import { ref, onMounted, onBeforeUnmount } from 'vue'
 import { withBase } from 'vitepress'
 import { createValley } from '../../../web/examples/valley.js'
-const shadows = ref(true)
+const shadows = ref(true),
+  mirrors = ref(true)
 const canvas = ref(null),
   ready = ref(false),
   playing = ref(false),
@@ -18,14 +19,21 @@ async function draw() {
   if (!view || busy) return
   busy = true
   try {
-    let sampled
+    let sampled, sampledShadows, sampledMirrors
     do {
       sampled = time.value
+      sampledShadows = shadows.value
+      sampledMirrors = mirrors.value
       const start = performance.now()
-      await view.draw(sampled, shadows.value)
+      await view.draw(sampled, sampledShadows, sampledMirrors)
       rendered.value = sampled
       ms.value = Math.round(performance.now() - start)
-    } while (!dead && sampled !== time.value)
+    } while (
+      !dead &&
+      (sampled !== time.value ||
+        sampledShadows !== shadows.value ||
+        sampledMirrors !== mirrors.value)
+    )
   } catch (e) {
     error.value = e.message
     playing.value = false
@@ -91,6 +99,7 @@ onBeforeUnmount(() => {
         @input="draw"
     /></label>
     <label><input type="checkbox" v-model="shadows" @change="draw" /> Shadows</label>
+    <label><input type="checkbox" v-model="mirrors" @change="draw" /> Mirrored trees</label>
     <output :data-time="rendered">{{ ms }} ms</output>
     <p v-if="error" role="alert">{{ error }}</p>
   </div>

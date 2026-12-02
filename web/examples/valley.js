@@ -156,9 +156,19 @@ export async function createValley(canvas, directory) {
       0,
       clips.findIndex((c) => /walk/i.test(c.name)),
     )
+    const withoutMirrors = instances.filter((instance) => !instance.id.startsWith('mirror'))
+    let mirrorEnabled = true,
+      shadowEnabled = true
     return {
-      async draw(t, shadows = true) {
-        renderer.setShadows({ enabled: shadows })
+      async draw(t, shadows = true, mirrors = true) {
+        if (mirrors !== mirrorEnabled) {
+          await renderer.setScene(assets, mirrors ? instances : withoutMirrors)
+          mirrorEnabled = mirrors
+        }
+        if (shadows !== shadowEnabled) {
+          renderer.setShadows({ enabled: shadows })
+          shadowEnabled = shadows
+        }
         renderer.setAnimationState('walker', {
           clip,
           time: t % clips[clip].duration,
