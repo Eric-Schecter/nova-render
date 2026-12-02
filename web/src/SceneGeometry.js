@@ -25,13 +25,15 @@ export function buildSceneGeometry({ vertices, materials = [], triangleMaterials
   data.vertices = new Float32Array(vertices.length * modelVertexFloats)
   const min = [Infinity, Infinity, Infinity],
     max = [-Infinity, -Infinity, -Infinity]
+  const white = [1, 1, 1, 1]
   for (let i = 0; i < vertices.length; i++) {
-    const { position, normal = [0, 1, 0], uv = [0, 0] } = vertices[i] ?? {}
+    const { position, normal = [0, 1, 0], uv = [0, 0], color = white } = vertices[i] ?? {}
     const slot = triangleMaterials.length ? triangleMaterials[Math.floor(i / 3)] : 0
     if (
       !vector(position, 3) ||
       !vector(normal, 3) ||
       !vector(uv, 2) ||
+      !vector(color, 4) ||
       !Number.isInteger(slot) ||
       slot < 0 ||
       slot >= data.materials.length
@@ -50,7 +52,7 @@ export function buildSceneGeometry({ vertices, materials = [], triangleMaterials
     }
     data.vertices[offset + 3] = slot + 1
     data.vertices.set([uv[0], uv[1], 0, 1.5, uv[0], uv[1]], offset + 8)
-    data.vertices.fill(1, offset + 16, offset + 20)
+    data.vertices.set(color, offset + 16)
   }
   const extent = max.map((p, k) => p - min[k]),
     size = Math.max(...extent)

@@ -26,12 +26,13 @@ function mesh(colors) {
   return { geometry, tri }
 }
 function valleyScene(directory) {
-  const land = mesh([
+  const cover = [
     [0.23, 0.32, 0.12],
     [0.16, 0.26, 0.13],
     [0.24, 0.28, 0.28],
     [0.69, 0.75, 0.76],
-  ])
+  ]
+  const land = mesh([[1, 1, 1], cover[2]])
   // Both banks converge on the same mountain surface at the head of the valley.
   const ramp = (v) => {
     const t = Math.max(0, Math.min(1, v))
@@ -79,15 +80,27 @@ function valleyScene(directory) {
       2 * h,
       elevation(x, z - h) - elevation(x, z + h),
     ]
-    return { position: [x, elevation(x, z), z], normal }
+    const y = elevation(x, z)
+    const up = normal[1] / Math.hypot(...normal)
+    const upland = ramp((y - 0.45) / 1.05)
+    const rock = ramp((y - 1.55 + 2.5 * (1 - up)) / 1.8)
+    const snow = ramp((y - 4.35 - 2.2 * (1 - up)) / 1.7) * ramp((up - 0.42) / 0.4)
+    const color = cover[0].map((low, i) => {
+      const grass = low + (cover[1][i] - low) * upland
+      const ground = grass + (cover[2][i] - grass) * rock
+      return ground + (cover[3][i] - ground) * snow
+    })
+    return { position: [x, y, z], normal, color: [...color, 1] }
   }
-  function face(a, b, c, slot) {
+  function face(a, b, c) {
     const first = land.geometry.vertices.length
-    land.tri(a.position, b.position, c.position, slot)
+    land.tri(a.position, b.position, c.position)
     const n = land.geometry.vertices[first].normal
     const steepness = n[1] / Math.hypot(...n)
-    if (steepness > 0.57) {
-      for (const [i, v] of [a, b, c].entries()) land.geometry.vertices[first + i].normal = v.normal
+    for (const [i, v] of [a, b, c].entries()) {
+      const vertex = land.geometry.vertices[first + i]
+      vertex.color = v.color
+      if (steepness > 0.57) vertex.normal = v.normal
     }
   }
   for (const side of [-1, 1]) {
@@ -99,14 +112,12 @@ function valleyScene(directory) {
           b = row[i + 1],
           c = next[i],
           d = next[i + 1]
-        const y = a.position[1],
-          slot = y > 5.2 ? 3 : y > 2.4 ? 2 : y > 0.9 ? 1 : 0
         if (side > 0) {
-          face(a, b, c, slot)
-          face(c, b, d, slot)
+          face(a, b, c)
+          face(c, b, d)
         } else {
-          face(a, c, b, slot)
-          face(b, c, d, slot)
+          face(a, c, b)
+          face(b, c, d)
         }
       }
       row = next
@@ -126,8 +137,8 @@ function valleyScene(directory) {
   for (let j = 43; j <= 52; j++) {
     const bed = streambed(11 - j * 0.5)
     for (let i = 0; i < 2; i++) {
-      land.tri(previousBed[i], previousBed[i + 1], bed[i], 2)
-      if (channel(11 - j * 0.5) > 0) land.tri(bed[i], previousBed[i + 1], bed[i + 1], 2)
+      land.tri(previousBed[i], previousBed[i + 1], bed[i], 1)
+      if (channel(11 - j * 0.5) > 0) land.tri(bed[i], previousBed[i + 1], bed[i + 1], 1)
     }
     previousBed = bed
   }
