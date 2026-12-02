@@ -71,6 +71,28 @@ function valleyScene(directory) {
     const folds = 0.48 * Math.sin(0.91 * x + 0.48 * z) + 0.24 * Math.sin(1.45 * x - 0.83 * z)
     return bankHeight(run) + Math.max(shoulder, massif + ramp(massif / 2) * folds)
   }
+  // Bake the rock grain in world space, fading it out under meadow and snow.
+  const mapSize = 384,
+    extent = 48
+  const pixels = new Uint8Array(mapSize * mapSize * 4)
+  for (let row = 0; row < mapSize; row++)
+    for (let col = 0; col < mapSize; col++) {
+      const x = ((col + 0.5) * extent) / mapSize - 24,
+        z = ((row + 0.5) * extent) / mapSize - 34
+      const y = elevation(x, z)
+      const up =
+        1 / Math.hypot(1, (elevation(x + 0.12, z) - y) / 0.12, (elevation(x, z + 0.12) - y) / 0.12)
+      const rock = ramp((y - 1.55 + 2.5 * (1 - up)) / 1.8)
+      const snow = ramp((y - 4.35 - 2.2 * (1 - up)) / 1.7) * ramp((up - 0.42) / 0.4)
+      const bend = Math.sin(z * 1.73 + x * 0.7) + 0.44 * Math.sin(x * 4.5 - z * 2.3)
+      const seam = ramp((Math.sin(y * 12 + z * 2.1 + bend * 1.8) - 0.42) / 0.55)
+      const chips = 0.5 + 0.5 * Math.sin(x * 15 + z * 9 + bend) * Math.sin(z * 12.4 - x * 3.1)
+      const exposedBank = ramp((z + 16) / 6) * (1 - ramp((y - 2.4) / 2))
+      const grain = (0.035 + 0.13 * seam + 0.09 * chips) * rock * exposedBank * (1 - snow)
+      const k = (row * mapSize + col) * 4
+      pixels.set([255 * (1 - grain), 255 * (1 - grain * 1.03), 255 * (1 - grain * 1.06), 255], k)
+    }
+  land.geometry.materials[0].baseColorTexture = { width: mapSize, height: mapSize, pixels }
   function point(side, i, j) {
     const z = 11 - j * 0.5
     const x = shore(z) + side * (channel(z) + i * 0.55)
@@ -99,6 +121,7 @@ function valleyScene(directory) {
     const steepness = n[1] / Math.hypot(...n)
     for (const [i, v] of [a, b, c].entries()) {
       const vertex = land.geometry.vertices[first + i]
+      vertex.uv = [(v.position[0] + 24) / extent, (v.position[2] + 34) / extent]
       vertex.color = v.color
       if (steepness > 0.57) vertex.normal = v.normal
     }
@@ -142,6 +165,52 @@ function valleyScene(directory) {
     }
     previousBed = bed
   }
+  // Scattered fans at the foot of each slope. Embed the lower ring in the bank.
+  let seed = 621
+  function random() {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
+    return seed / 4294967296
+  }
+  for (const side of [-1, 1])
+    for (let cluster = 0; cluster < 28; cluster++) {
+      const z0 = cluster === 0 ? -4 : 7 - random() * 28
+      const run = cluster === 0 ? 5.6 : 2.5 + random() * 4
+      const x0 = shore(z0) + side * (channel(z0) + run)
+      for (let i = 0; i < 19; i++) {
+        const az = random() * 2 * Math.PI,
+          dist = Math.sqrt(random()) * 1.15
+        const x = x0 + Math.cos(az) * dist,
+          z = z0 + Math.sin(az) * dist * 0.6,
+          y = elevation(x, z)
+        const r = 0.036 + 0.21 * random() ** 2 * (1.25 - dist * 0.55)
+        const dx = (elevation(x + 0.1, z) - elevation(x - 0.1, z)) / 0.2
+        const dz = (elevation(x, z + 0.1) - elevation(x, z - 0.1)) / 0.2
+        if (y > 2.65 || z < -13 || Math.hypot(dx, dz) > 1.1) continue
+        const first = land.geometry.vertices.length
+        const ring = [],
+          cap = []
+        for (let k = 0; k < 6; k++) {
+          const a = az + (k * Math.PI) / 3,
+            sx = r * (0.76 + 0.4 * random()) * Math.cos(a),
+            sz = r * 0.76 * Math.sin(a)
+          ring.push([x + sx, y + dx * sx + dz * sz - r * 0.28, z + sz])
+          cap.push([
+            x + sx * 0.66,
+            y + (dx * sx + dz * sz) * 0.66 + r * (0.24 + 0.38 * random()),
+            z + sz * 0.66,
+          ])
+        }
+        for (let k = 0; k < 6; k++) {
+          const n = (k + 1) % 6
+          land.tri(ring[k], cap[k], ring[n], 1)
+          land.tri(ring[n], cap[k], cap[n], 1)
+          if (k > 0 && k < 5) land.tri(cap[0], cap[n], cap[k], 1)
+        }
+        const tone = 0.52 + 0.23 * random()
+        for (let v = first; v < land.geometry.vertices.length; v++)
+          land.geometry.vertices[v].color = [tone * 1.08, tone, tone * 0.88, 1]
+      }
+    }
   const water = mesh([[0.065, 0.24, 0.29]])
   Object.assign(water.geometry.materials[0], {
     baseColor: [0.04, 0.2, 0.24, 0.58],
