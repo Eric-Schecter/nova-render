@@ -293,6 +293,31 @@ fn terrain(p: vec2f) -> f32 {
   return base + uplift-incision + crest*.14*tanh(3.*sin(bedding));
 }
 
+// Fracture coordinates follow the exposed face so steep walls keep their block scale.
+// x is the joint mask, y is the bedding offset, zw tilt the broken face.
+fn rockFracture(p: vec3f) -> vec4f {
+  let uv = vec2f(p.z*.91+p.x*.26, p.y*1.47-p.x*.36+p.z*.29)
+    + .24*vec2f(noise(p.xz*2.3),noise(p.yz*2.1));
+  let cell = floor(uv);
+  let local = fract(uv);
+  var first = 12.;
+  var second = 12.;
+  var slab = cell;
+  for (var y=-1; y<=1; y++) {
+    for (var x=-1; x<=1; x++) {
+      let offset = vec2f(f32(x),f32(y));
+      let id = cell+offset;
+      let jitter = vec2f(hash(id),hash(id+vec2f(37.,11.)));
+      let delta = local-offset-(.18+.64*jitter);
+      let dist = dot(delta,delta);
+      if dist<first { second=first; first=dist; slab=id; }
+      else { second=min(second,dist); }
+    }
+  }
+  let joint = 1.-smoothstep(.012,.10,second-first);
+  return vec4f(joint,hash(slab+12.7),hash(slab+29.2)-.5,hash(slab+53.1)-.5);
+}
+
 fn mountain(origin: vec3f,d: vec3f,stylized: bool) -> vec3f {
   var t = .2;
   var hit = false;
@@ -319,15 +344,23 @@ fn mountain(origin: vec3f,d: vec3f,stylized: bool) -> vec3f {
   }
   if !hit { return sky(d,stylized); }
   let e = .085;
-  let n = normalize(vec3f(terrain(p.xz-vec2f(e,0))-terrain(p.xz+vec2f(e,0)),
+  var n = normalize(vec3f(terrain(p.xz-vec2f(e,0))-terrain(p.xz+vec2f(e,0)),
     2*e,terrain(p.xz-vec2f(0,e))-terrain(p.xz+vec2f(0,e))));
   let grain = fbm(p.xz*1.4);
   var snow = smoothstep(3.55,4.15,p.y + n.y*.68 + grain*.72);
   var stone = mix(vec3f(.19,.22,.24),vec3f(.39,.38,.33),grain);
   var bedTone = 1.;
   if study.detailed != 0u {
-    let bed = sin(p.y*5.7 + p.z*.83 + .9*sin(p.x*.61) + 1.9*grain);
-    bedTone = .86+.22*smoothstep(-.48,.36,bed);
+    let exposed = (1.-smoothstep(.48,.92,n.y))*smoothstep(1.6,3.2,p.y)
+      *(1.-smoothstep(13.,21.,t))*smoothstep(.16,.63,grain);
+    let fracture = rockFracture(p);
+    let tilt = vec3f(fracture.z,.72*fracture.w,fracture.w);
+    n = normalize(n + exposed*.91*(tilt-n*dot(n,tilt)));
+    let phase = p.y*5.7 + p.z*.83 + .9*sin(p.x*.61) + 1.9*grain;
+    let bed = sin(phase + exposed*(fracture.y-.5)*5.4);
+    let continuity = 1.-exposed*smoothstep(.48,.83,fracture.y);
+    bedTone = mix(.97,.86+.22*smoothstep(-.48,.36,bed),continuity);
+    bedTone *= 1.+exposed*(.24*fracture.z-.12*fracture.x);
     stone *= bedTone;
     snow *= smoothstep(.42,.90,n.y + .12*(grain-.5));
   }
