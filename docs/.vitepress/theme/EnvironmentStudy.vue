@@ -9,6 +9,8 @@ const props = defineProps({
 const canvas = ref(null)
 const stylized = ref(false)
 const geometric = ref(false)
+const scattering = ref(false)
+const elevation = ref(65)
 const ready = ref(false)
 const error = ref('')
 let study
@@ -16,7 +18,12 @@ let observer
 let disposed = false
 
 function draw() {
-  study?.draw(stylized.value, geometric.value)
+  study?.draw(stylized.value, geometric.value, scattering.value, elevation.value)
+}
+
+function chooseSky(value) {
+  scattering.value = value
+  draw()
 }
 
 function chooseGeometry(value) {
@@ -63,6 +70,32 @@ onBeforeUnmount(() => {
         NPR
       </button>
     </div>
+    <div v-if="scene === 0" class="controls" role="group" aria-label="Sky model">
+      <button
+        type="button"
+        :disabled="!ready"
+        :aria-pressed="!scattering"
+        @click="chooseSky(false)"
+      >
+        Gradient
+      </button>
+      <button type="button" :disabled="!ready" :aria-pressed="scattering" @click="chooseSky(true)">
+        Atmosphere
+      </button>
+      <label
+        >Sun elevation
+        <input
+          v-model.number="elevation"
+          type="range"
+          min="0"
+          max="65"
+          step=".5"
+          :disabled="!ready"
+          @input="draw"
+        />
+        {{ elevation }}°</label
+      >
+    </div>
     <div v-if="scene === 1" class="controls" role="group" aria-label="Wave geometry">
       <button
         v-for="option in [
@@ -92,6 +125,8 @@ onBeforeUnmount(() => {
 .controls {
   display: flex;
   gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
   padding: 10px;
 }
 button {

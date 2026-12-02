@@ -4,6 +4,8 @@ struct Study {
   scene: u32,
   stylized: u32,
   geometric: u32,
+  scattering: u32,
+  sunElevation: f32,
 }
 @group(0) @binding(0) var<uniform> study: Study;
 
@@ -31,6 +33,10 @@ fn fbm(p: vec2f) -> f32 {
 }
 
 fn sunDirection() -> vec3f {
+  if study.scene == 0u {
+    let angle = radians(study.sunElevation);
+    return vec3f(-.55*cos(angle),sin(angle),.835165*cos(angle));
+  }
   return select(SUN,normalize(vec3f(-.53,.18,.84)),study.scene==1u);
 }
 
@@ -56,6 +62,117 @@ fn sky(d: vec3f, stylized: bool) -> vec3f {
     color = mix(mix(color,vec3f(1.1,.78,.32),graphicSun),shade,mask);
   }
   return color;
+}
+
+// Spherical, single-scattering atmosphere. Lengths and extinction are in km and km^-1.
+const EARTH = 6360.0;
+const TOP = 6440.0;
+const RAYLEIGH = vec3f(.0058,.0135,.0331);
+const MIE = .0038;
+
+fn boundary(p: vec3f, d: vec3f) -> f32 {
+  let b = dot(p,d);
+  return -b+sqrt(b*b+TOP*TOP-dot(p,p));
+}
+
+fn density(p: vec3f) -> vec2f {
+  let height = max(length(p)-EARTH,0.0);
+  return exp(-height/vec2f(8.0,1.2));
+}
+
+fn extinction(column: vec2f) -> vec3f {
+  return RAYLEIGH*column.x + vec3f(MIE*1.1*column.y);
+}
+
+fn sunlight(p: vec3f, sun: vec3f) -> vec3f {
+  let limit = boundary(p,sun);
+  var column = vec2f(0);
+  for (var i=0;i<8;i++) {
+    let a = f32(i)/8;
+    let b = f32(i+1)/8;
+    let span = limit*(b*b-a*a);
+    column += density(p+sun*(limit*a*a+.5*span))*span;
+  }
+  return exp(-extinction(column));
+}
+
+struct Air { glow: vec3f, transmission: vec3f }
+
+fn integrateAir(eye: vec3f, d: vec3f, sun: vec3f, limit: f32) -> Air {
+  let mu = dot(d,sun);
+  let phaseR = .059683*(1+mu*mu);
+  let g = .76;
+  let phaseM = .079577*(1-g*g)/pow(1+g*g-2*g*mu,1.5);
+  var column = vec2f(0);
+  var glow = vec3f(0);
+  for (var i=0;i<24;i++) {
+    let a = f32(i)/24;
+    let b = f32(i+1)/24;
+    let span = limit*(b*b-a*a);
+    let point = eye+d*(limit*a*a+.5*span);
+    let segment = density(point)*span;
+    let incoming = sunlight(point,sun)*exp(-extinction(column+.5*segment));
+    glow += incoming*(RAYLEIGH*segment.x*phaseR + MIE*segment.y*phaseM);
+    column += segment;
+  }
+  return Air(glow*12,exp(-extinction(column)));
+}
+
+fn skyLandscape(d: vec3f, stylized: bool) -> vec3f {
+  let sun = sunDirection();
+  let eye = vec3f(0,EARTH+.18,0);
+  let heading = atan2(d.x,d.z);
+  let slope = d.y/length(d.xz);
+  var distanceKm = 0.0;
+  var ridge = 0.0;
+  var layer = 0.0;
+  for (var i=0;i<3;i++) {
+    let k = f32(i);
+    let x = heading*(5+k*2)+k*11;
+    let crest = -.112+.059*k+.092*fbm(vec2f(x,4+k))+.030*sin(x*1.7);
+    if slope < crest {
+      distanceKm = 2.8 + 6*k*k;
+      ridge = crest-slope;
+      layer = k;
+      break;
+    }
+  }
+  let atmospheric = study.scattering != 0u;
+  if distanceKm>0 {
+    let folds = fbm(vec2f(heading*17+ridge*31,layer*7+ridge*49));
+    let normal = normalize(vec3f((folds-.5)*2,.53,-.6));
+    var light = max(dot(normal,sun),0.0);
+    if stylized { light = floor(light*4+.5)/4; }
+    let rock = mix(vec3f(.085,.12,.10),vec3f(.26,.25,.19),folds);
+    var direct = vec3f(1,.91,.77);
+    if atmospheric { direct = sunlight(eye+d*distanceKm,sun)*2; }
+    let surface = rock*(vec3f(.32,.38,.49)+light*direct);
+    if atmospheric {
+      let air = integrateAir(eye,d,sun,distanceKm);
+      return surface*air.transmission+air.glow;
+    }
+    return mix(surface,sky(d,stylized),1-exp(-distanceKm*.027));
+  }
+  if !atmospheric { return sky(d,stylized); }
+  let air = integrateAir(eye,d,sun,boundary(eye,d));
+  var color = air.glow;
+  if stylized {
+    let luminance = max(dot(color,vec3f(.2126,.7152,.0722)),.001);
+    color *= mix(luminance,round(luminance*14)/14,.52)/luminance;
+  }
+  let solar = sunlight(eye,sun);
+  color += solar*8*smoothstep(.99965,.99988,dot(d,sun));
+  let elevation = max(d.y,0.0);
+  let plane = d.xz/(elevation+.19);
+  let cloud = fbm(plane*2.7+vec2f(9,2))+.14*sin(plane.x*1.6);
+  var coverage = smoothstep(.50,.69,cloud)*smoothstep(.01,.2,elevation)*.88;
+  var shade = smoothstep(.58,.77,cloud);
+  if stylized {
+    coverage = smoothstep(.555,.57,cloud)*smoothstep(.05,.13,elevation);
+    shade = smoothstep(.618,.635,cloud);
+  }
+  let cloudLight = sunlight(eye+vec3f(0,2,0),sun);
+  return mix(color,color*.40+cloudLight*mix(.48,1.25,shade),coverage);
 }
 
 // Lambert diffuse and dielectric GGX with Schlick Fresnel and Smith masking.
@@ -292,7 +409,7 @@ fn ray(eye: vec3f,aim: vec3f,uv: vec2f,field: f32) -> vec3f {
   var color: vec3f;
   switch study.scene {
     case 0u: {
-      color = sky(ray(vec3f(0),vec3f(-.33,.28,1),uv,.43),stylized);
+      color = skyLandscape(ray(vec3f(0),vec3f(-.33,.14,1),uv,.43),stylized);
     }
     case 1u: {
       let d = ray(WATER_EYE,WATER_EYE+vec3f(0,-.035,1),uv,WATER_FIELD);

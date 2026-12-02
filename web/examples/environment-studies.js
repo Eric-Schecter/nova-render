@@ -57,10 +57,10 @@ export async function createEnvironmentStudy(canvas, scene) {
       })
     const settings = new ArrayBuffer(32)
     const dimensions = new Float32Array(settings, 0, 2)
-    const switches = new Uint32Array(settings, 8, 3)
+    const switches = new Uint32Array(settings, 8, 4)
     switches[0] = scene
     return {
-      draw(stylized, geometric = false) {
+      draw(stylized, geometric = false, scattering = false, sunElevation = 65) {
         const width = Math.min(1400, Math.round(canvas.clientWidth * window.devicePixelRatio))
         const height = Math.round((width * canvas.clientHeight) / canvas.clientWidth)
         if (!width || !height) return
@@ -82,6 +82,8 @@ export async function createEnvironmentStudy(canvas, scene) {
         dimensions.set([width, height])
         switches[1] = Number(stylized)
         switches[2] = Number(geometric)
+        switches[3] = Number(scattering)
+        new Float32Array(settings, 24, 1)[0] = sunElevation
         device.queue.writeBuffer(uniform, 0, settings)
         const encoder = device.createCommandEncoder()
         const view = context.getCurrentTexture().createView()
