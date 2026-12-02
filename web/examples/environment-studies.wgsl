@@ -6,6 +6,9 @@ struct Study {
   geometric: u32,
   scattering: u32,
   sunElevation: f32,
+  detailed: u32,
+  low: u32,
+  seconds: f32,
 }
 @group(0) @binding(0) var<uniform> study: Study;
 
@@ -326,11 +329,62 @@ fn ellipsoid(o: vec3f,d: vec3f,c: vec3f,r: vec3f,tMax: f32,part: u32) -> Hit {
 const TREES = array(vec2f(-4,3),vec2f(-1.6,5.5),vec2f(2.9,2.5),vec2f(5,6),
   vec2f(.2,9),vec2f(-6,10),vec2f(5,12),vec2f(-3,14));
 
+fn wind(p: vec2f) -> vec3f {
+  let phase = dot(p,vec2f(.75,.29))-study.seconds*2.2;
+  let gust = .12*sin(phase)+.041*sin(2.4*phase+.6);
+  return vec3f(gust,0,.38*gust);
+}
+
+fn groveEye() -> vec3f {
+  if study.low == 1u { return vec3f(-1.5+study.seconds*.48,.39,-4.7); }
+  return vec3f(.25,1.52,-4.2);
+}
+fn groveForward() -> vec3f {
+  return normalize(select(vec3f(-.25,.15,1),vec3f(.02,.035,1),study.low==1u));
+}
+
+struct PlantVertex {
+  @builtin(position) clip: vec4f, @location(0) n: vec3f, @location(1) world: vec3f,
+  @location(2) material: vec2f,
+}
+@vertex fn plantVertex(@location(0) p: vec3f,@location(1) n: vec3f,@location(2) material: vec3f) -> PlantVertex {
+  let world = p+material.z*wind(p.xz);
+  let delta = world-groveEye();
+  let forward = groveForward();
+  let right = normalize(cross(forward,vec3f(0,1,0)));
+  let up = cross(right,forward);
+  let depth = dot(delta,forward);
+  return PlantVertex(vec4f(dot(delta,right)*study.height/(study.width*.36),dot(delta,up)/.36,
+    depth*1.00025-.03,depth),n,world,material.xy);
+}
+
+@fragment fn plantFragment(i: PlantVertex) -> @location(0) vec4f {
+  let view = normalize(groveEye()-i.world);
+  var n = normalize(i.n);
+  if dot(n,view)<0 { n = -n; }
+  let kind = u32(i.material.x+.5);
+  var base = vec3f(.20,.102,.046);
+  if kind==3u { base=mix(vec3f(.053,.15,.023),vec3f(.24,.41,.065),i.material.y); }
+  if kind==4u { base=mix(vec3f(.085,.18,.03),vec3f(.35,.45,.085),i.material.y)*(.61+.39*smoothstep(0.,.26,i.world.y)); }
+  var color=pbr(base,n,view,.83);
+  let diffuse=max(dot(n,SUN),0.);
+  let transmitted=max(dot(-n,SUN),0.)*(.30+.70*pow(max(dot(-view,SUN),0.),3.));
+  if study.stylized!=0u {
+    color=base*(.60+.40*smoothstep(.20,.24,diffuse)+.45*smoothstep(.58,.63,diffuse));
+  }
+  if kind==3u || kind==4u {
+    let light=select(transmitted,smoothstep(.19,.42,transmitted)*.56,study.stylized!=0u);
+    color+=vec3f(.57,.62,.12)*light*select(.56,1.,kind==3u);
+  }
+  return displayColor(mix(color,vec3f(.64,.69,.65),1-exp(-distance(i.world,groveEye())*.011)));
+}
+
 fn grove(origin: vec3f,d: vec3f,stylized: bool) -> vec3f {
   var hit = Hit(100,vec3f(0,1,0),0);
   if d.y<0 {
     hit = Hit(min(100.0,-origin.y/d.y),vec3f(0,1,0),1);
   }
+  if study.detailed==0u {
   for (var i=0u;i<8u;i++) {
     let tree = TREES[i];
     let scale = .83+.43*hash(tree);
@@ -340,7 +394,7 @@ fn grove(origin: vec3f,d: vec3f,stylized: bool) -> vec3f {
     for (var j=0u;j<6u;j++) {
       let angle = f32(j)*2.39996+f32(i);
       let cluster = vec3f(cos(angle)*.73,2.15+.87*hash(vec2f(f32(i),f32(j))),sin(angle)*.70);
-      let leaves = ellipsoid(origin,d,center+cluster*scale,vec3f(.82,.85,.76)*scale,hit.t,3);
+      let leaves = ellipsoid(origin,d,center+cluster*scale+wind(tree)*.78,vec3f(.82,.85,.76)*scale,hit.t,3);
       if leaves.part>0 { hit = leaves; }
     }
   }
@@ -358,10 +412,11 @@ fn grove(origin: vec3f,d: vec3f,stylized: bool) -> vec3f {
       let height = .065+.23*scatter*scatter;
       let y = point.y / height;
       let blade = fract(point.x*11+f32(i)*.59)-.5;
-      if scatter>.28 && y>=0 && y<1 && abs(blade-(scatter-.5)*y*y)<.30*(1-y) {
+      if scatter>.28 && y>=0 && y<1 && abs(blade-(scatter-.5)*y*y-wind(vec2f(cell/11,z)).x*y*y*2)<.30*(1-y) {
         hit = Hit(t,normalize(vec3f(scatter-.5,.58,-.68)),4);
       }
     }
+  }
   }
   if hit.part==0 || hit.t>=100 { return sky(d,stylized); }
   let p = origin+d*hit.t;
@@ -421,8 +476,8 @@ fn ray(eye: vec3f,aim: vec3f,uv: vec2f,field: f32) -> vec3f {
       color = mountain(eye,ray(eye,vec3f(10,3.5,1.4),uv,.32),stylized);
     }
     default: {
-      let eye = vec3f(.15,1.86,-6);
-      color = grove(eye,ray(eye,vec3f(0,1.58,4),uv,.36),stylized);
+      let eye = groveEye();
+      color = grove(eye,ray(eye,eye+groveForward(),uv,.36),stylized);
     }
   }
   return displayColor(color);

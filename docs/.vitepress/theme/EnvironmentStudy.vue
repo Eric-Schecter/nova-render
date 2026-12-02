@@ -13,12 +13,38 @@ const scattering = ref(false)
 const elevation = ref(65)
 const ready = ref(false)
 const error = ref('')
+const detailed = ref(false)
+const low = ref(false)
+const seconds = ref(0)
+const playing = ref(false)
+let animation
+function play() {
+  playing.value = !playing.value
+  cancelAnimationFrame(animation)
+  if (!playing.value) return
+  let previous = performance.now()
+  function tick(now) {
+    seconds.value = (seconds.value + (now - previous) / 1000) % 6
+    previous = now
+    draw()
+    animation = requestAnimationFrame(tick)
+  }
+  animation = requestAnimationFrame(tick)
+}
 let study
 let observer
 let disposed = false
 
 function draw() {
-  study?.draw(stylized.value, geometric.value, scattering.value, elevation.value)
+  study?.draw(
+    stylized.value,
+    geometric.value,
+    scattering.value,
+    elevation.value,
+    detailed.value,
+    low.value,
+    seconds.value,
+  )
 }
 
 function chooseSky(value) {
@@ -54,6 +80,7 @@ onMounted(async () => {
 })
 
 onBeforeUnmount(() => {
+  cancelAnimationFrame(animation)
   disposed = true
   observer?.disconnect()
   study?.dispose()
@@ -110,6 +137,29 @@ onBeforeUnmount(() => {
       >
         {{ option.label }}
       </button>
+    </div>
+    <div v-if="scene === 3" class="controls">
+      <label
+        >Vegetation
+        <select v-model="detailed" @change="draw">
+          <option :value="false">Simple</option>
+          <option :value="true">Layered</option>
+        </select></label
+      >
+      <label
+        >Camera
+        <select v-model="low" @change="draw">
+          <option :value="false">Backlight</option>
+          <option :value="true">Low tracking</option>
+        </select></label
+      >
+      <button type="button" :disabled="!ready" @click="play">
+        {{ playing ? 'Pause' : 'Play' }}
+      </button>
+      <label
+        >Time
+        <input type="range" min="0" max="6" step="0.01" v-model.number="seconds" @input="draw"
+      /></label>
     </div>
     <canvas ref="canvas" :aria-label="label" />
     <p v-if="error" role="alert">{{ error }}</p>

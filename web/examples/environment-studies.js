@@ -1,3 +1,4 @@
+import { createGroveMesh } from './grove-mesh.js'
 import shader from './environment-studies.wgsl?raw'
 
 export async function createEnvironmentStudy(canvas, scene) {
@@ -41,8 +42,37 @@ export async function createEnvironmentStudy(canvas, scene) {
       })
       device.queue.writeBuffer(indexBuffer, 0, indices)
     }
+    let plantPipeline, plantBuffer, plantCount
+    if (scene === 3) {
+      plantPipeline = await device.createRenderPipelineAsync({
+        layout: 'auto',
+        vertex: {
+          module,
+          entryPoint: 'plantVertex',
+          buffers: [
+            {
+              arrayStride: 36,
+              attributes: [0, 1, 2].map((i) => ({
+                shaderLocation: i,
+                offset: i * 12,
+                format: 'float32x3',
+              })),
+            },
+          ],
+        },
+        fragment: { module, entryPoint: 'plantFragment', targets: [{ format }] },
+        depthStencil: { format: 'depth24plus', depthWriteEnabled: true, depthCompare: 'less' },
+      })
+      const mesh = createGroveMesh()
+      plantCount = mesh.length / 9
+      plantBuffer = device.createBuffer({
+        size: mesh.byteLength,
+        usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST,
+      })
+      device.queue.writeBuffer(plantBuffer, 0, mesh)
+    }
     const uniform = device.createBuffer({
-      size: 32,
+      size: 48,
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
     })
     const bindGroup = device.createBindGroup({
@@ -55,12 +85,28 @@ export async function createEnvironmentStudy(canvas, scene) {
         layout: waterPipeline.getBindGroupLayout(0),
         entries: [{ binding: 0, resource: { buffer: uniform } }],
       })
-    const settings = new ArrayBuffer(32)
+    const plantGroup =
+      plantPipeline &&
+      device.createBindGroup({
+        layout: plantPipeline.getBindGroupLayout(0),
+        entries: [{ binding: 0, resource: { buffer: uniform } }],
+      })
+    const settings = new ArrayBuffer(48)
+    const plantFlags = new Uint32Array(settings, 28, 2)
+    const time = new Float32Array(settings, 36, 1)
     const dimensions = new Float32Array(settings, 0, 2)
     const switches = new Uint32Array(settings, 8, 4)
     switches[0] = scene
     return {
-      draw(stylized, geometric = false, scattering = false, sunElevation = 65) {
+      draw(
+        stylized,
+        geometric = false,
+        scattering = false,
+        sunElevation = 65,
+        detailed = false,
+        low = false,
+        seconds = 0,
+      ) {
         const width = Math.min(1400, Math.round(canvas.clientWidth * window.devicePixelRatio))
         const height = Math.round((width * canvas.clientHeight) / canvas.clientWidth)
         if (!width || !height) return
@@ -69,7 +115,7 @@ export async function createEnvironmentStudy(canvas, scene) {
           canvas.height = height
         }
         if (
-          waterPipeline &&
+          (waterPipeline || plantPipeline) &&
           (!depthTexture || depthTexture.width !== width || depthTexture.height !== height)
         ) {
           depthTexture?.destroy()
@@ -80,6 +126,8 @@ export async function createEnvironmentStudy(canvas, scene) {
           })
         }
         dimensions.set([width, height])
+        plantFlags.set([Number(detailed), Number(low)])
+        time[0] = seconds
         switches[1] = Number(stylized)
         switches[2] = Number(geometric)
         switches[3] = Number(scattering)
@@ -101,7 +149,7 @@ export async function createEnvironmentStudy(canvas, scene) {
         pass.setBindGroup(0, bindGroup)
         pass.draw(3)
         pass.end()
-        if (waterPipeline) {
+        if (waterPipeline || (detailed && plantPipeline)) {
           const water = encoder.beginRenderPass({
             colorAttachments: [{ view, loadOp: 'load', storeOp: 'store' }],
             depthStencilAttachment: {
@@ -111,10 +159,17 @@ export async function createEnvironmentStudy(canvas, scene) {
               depthStoreOp: 'discard',
             },
           })
-          water.setPipeline(waterPipeline)
-          water.setBindGroup(0, waterGroup)
-          water.setIndexBuffer(indexBuffer, 'uint32')
-          water.drawIndexed(indexCount)
+          if (plantPipeline) {
+            water.setPipeline(plantPipeline)
+            water.setBindGroup(0, plantGroup)
+            water.setVertexBuffer(0, plantBuffer)
+            water.draw(plantCount)
+          } else {
+            water.setPipeline(waterPipeline)
+            water.setBindGroup(0, waterGroup)
+            water.setIndexBuffer(indexBuffer, 'uint32')
+            water.drawIndexed(indexCount)
+          }
           water.end()
         }
         device.queue.submit([encoder.finish()])
