@@ -72,9 +72,17 @@ function valleyScene(directory) {
     return bankHeight(run) + Math.max(shoulder, massif + ramp(massif / 2) * folds)
   }
   // Bake the rock grain in world space, fading it out under meadow and snow.
-  const mapSize = 384,
+  const mapSize = 512,
     extent = 48
   const pixels = new Uint8Array(mapSize * mapSize * 4)
+  const normals = new Uint8Array(pixels.length)
+  // Periodic microrelief sampled in metres so its scale is independent of the terrain mesh.
+  function relief(x, z) {
+    return (
+      0.0055 * Math.sin(18 * x + 9 * z + 0.8 * Math.sin(11 * z)) +
+      0.0035 * Math.sin(13 * x - 23 * z)
+    )
+  }
   for (let row = 0; row < mapSize; row++)
     for (let col = 0; col < mapSize; col++) {
       const x = ((col + 0.5) * extent) / mapSize - 24,
@@ -90,9 +98,19 @@ function valleyScene(directory) {
       const exposedBank = ramp((z + 16) / 6) * (1 - ramp((y - 2.4) / 2))
       const grain = (0.035 + 0.13 * seam + 0.09 * chips) * rock * exposedBank * (1 - snow)
       const k = (row * mapSize + col) * 4
+      const mask = rock * exposedBank * (1 - snow)
+      const step = extent / mapSize
+      const nx = (mask * (relief(x - step, z) - relief(x + step, z))) / (2 * step)
+      const ny = (mask * (relief(x, z - step) - relief(x, z + step))) / (2 * step)
+      const length = Math.hypot(nx, ny, 1)
+      normals.set(
+        [128 + (127 * nx) / length, 128 + (127 * ny) / length, 128 + 127 / length, 255],
+        k,
+      )
       pixels.set([255 * (1 - grain), 255 * (1 - grain * 1.03), 255 * (1 - grain * 1.06), 255], k)
     }
   land.geometry.materials[0].baseColorTexture = { width: mapSize, height: mapSize, pixels }
+  land.geometry.materials[0].normalTexture = { width: mapSize, height: mapSize, pixels: normals }
   function point(side, i, j) {
     const z = 11 - j * 0.5
     const x = shore(z) + side * (channel(z) + i * 0.55)
@@ -166,6 +184,39 @@ function valleyScene(directory) {
     previousBed = bed
   }
   // Scattered fans at the foot of each slope. Embed the lower ring in the bank.
+  function bankSurface(x, z, side) {
+    const v = (11 - z) / 0.5,
+      j = Math.floor(v),
+      t = v - j
+    const z0 = 11 - j * 0.5,
+      z1 = z0 - 0.5
+    const edge = (z) => shore(z) + side * channel(z)
+    const u = (side * (x - ((1 - t) * edge(z0) + t * edge(z1)))) / 0.55
+    const i = Math.floor(u),
+      f = u - i
+    const corner = (col, rowZ) => elevation(edge(rowZ) + side * col * 0.55, rowZ)
+    if (f + t <= 1) return (1 - f - t) * corner(i, z0) + f * corner(i + 1, z0) + t * corner(i, z1)
+    return (1 - t) * corner(i + 1, z0) + (1 - f) * corner(i, z1) + (f + t - 1) * corner(i + 1, z1)
+  }
+  function contactShade(x, z, r) {
+    const cx = ((x + 24) * mapSize) / extent - 0.5,
+      cz = ((z + 34) * mapSize) / extent - 0.5
+    const radius = (r * 1.45 * mapSize) / extent
+    for (
+      let row = Math.max(0, Math.floor(cz - radius));
+      row <= Math.min(mapSize - 1, Math.ceil(cz + radius));
+      row++
+    )
+      for (
+        let col = Math.max(0, Math.floor(cx - radius));
+        col <= Math.min(mapSize - 1, Math.ceil(cx + radius));
+        col++
+      ) {
+        const falloff = 1 - ramp(Math.hypot(col - cx, (row - cz) * 1.15) / radius)
+        const k = (row * mapSize + col) * 4
+        for (let c = 0; c < 3; c++) pixels[k + c] *= 1 - 0.32 * falloff
+      }
+  }
   let seed = 621
   function random() {
     seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
@@ -186,6 +237,7 @@ function valleyScene(directory) {
         const dx = (elevation(x + 0.1, z) - elevation(x - 0.1, z)) / 0.2
         const dz = (elevation(x, z + 0.1) - elevation(x, z - 0.1)) / 0.2
         if (y > 2.65 || z < -13 || Math.hypot(dx, dz) > 1.1) continue
+        contactShade(x, z, r)
         const first = land.geometry.vertices.length
         const ring = [],
           cap = []
@@ -193,10 +245,10 @@ function valleyScene(directory) {
           const a = az + (k * Math.PI) / 3,
             sx = r * (0.76 + 0.4 * random()) * Math.cos(a),
             sz = r * 0.76 * Math.sin(a)
-          ring.push([x + sx, y + dx * sx + dz * sz - r * 0.28, z + sz])
+          ring.push([x + sx, bankSurface(x + sx, z + sz, side) - r * 0.18, z + sz])
           cap.push([
             x + sx * 0.66,
-            y + (dx * sx + dz * sz) * 0.66 + r * (0.24 + 0.38 * random()),
+            bankSurface(x + sx * 0.66, z + sz * 0.66, side) + r * (0.24 + 0.38 * random()),
             z + sz * 0.66,
           ])
         }
