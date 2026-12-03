@@ -66,7 +66,7 @@ onMounted(async () => {
       fragment: { module, entryPoint: 'fragment', targets: [{ format }] },
     })
     const entries = []
-    for (const file of ['chapel.jpg', 'knight.png']) {
+    for (const file of ['chapel.jpg', 'torso.png', 'cape.png', 'forearm.png', 'weapon.png']) {
       const response = await fetch(withBase('/sword-card/' + file))
       if (!response.ok) throw Error('Unable to load ' + file)
       const bitmap = await createImageBitmap(await response.blob(), { premultiplyAlpha: 'none' })
@@ -98,10 +98,10 @@ onMounted(async () => {
       entries: [
         ...entries,
         {
-          binding: 2,
+          binding: 5,
           resource: device.createSampler({ magFilter: 'linear', minFilter: 'linear' }),
         },
-        { binding: 3, resource: { buffer: uniform } },
+        { binding: 6, resource: { buffer: uniform } },
       ],
     })
     draw()
