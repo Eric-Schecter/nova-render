@@ -3,6 +3,7 @@ import { onMounted, onBeforeUnmount, ref } from 'vue'
 import { withBase } from 'vitepress'
 import shader from '../../../web/examples/sword-card.wgsl?raw'
 const canvas = ref(null),
+  enhanced = ref(true),
   playing = ref(false),
   seconds = ref(0),
   ready = ref(false),
@@ -16,7 +17,11 @@ let device,
   disposed = false,
   origin
 function draw() {
-  device.queue.writeBuffer(uniform, 0, new Float32Array([(seconds.value % 6) / 6]))
+  device.queue.writeBuffer(
+    uniform,
+    0,
+    new Float32Array([(seconds.value % 6) / 6, Number(enhanced.value)]),
+  )
   const cmd = device.createCommandEncoder()
   const pass = cmd.beginRenderPass({
     colorAttachments: [
@@ -119,12 +124,22 @@ onBeforeUnmount(() => {
 </script>
 <template>
   <div>
-    <div class="labels"><span>Still illustration</span><span>Animated illustration</span></div>
+    <label
+      >Comparison
+      <select v-model="enhanced" :disabled="!ready" @change="draw">
+        <option :value="true">Restrained / Awakened</option>
+        <option :value="false">Still / Restrained</option>
+      </select></label
+    >
+    <div class="labels">
+      <span>{{ enhanced ? 'Restrained' : 'Still illustration' }}</span
+      ><span>{{ enhanced ? 'Awakened' : 'Restrained' }}</span>
+    </div>
     <canvas
       ref="canvas"
       width="1080"
       height="720"
-      aria-label="Still and animated sword knight comparison"
+      aria-label="Sword knight effect comparison"
     ></canvas
     ><button :disabled="!ready" @click="toggle">{{ playing ? 'Pause' : 'Play' }}</button>
     <label

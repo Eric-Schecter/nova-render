@@ -4,7 +4,7 @@
 @group(0) @binding(3) var forearm: texture_2d<f32>;
 @group(0) @binding(4) var weapon: texture_2d<f32>;
 @group(0) @binding(5) var linearSampler: sampler;
-@group(0) @binding(6) var<uniform> phase: f32;
+@group(0) @binding(6) var<uniform> settings: vec2f;
 
 @vertex fn vertex(@builtin(vertex_index) i:u32)->@builtin(position) vec4f {
   let p=array(vec2f(-1,-1),vec2f(3,-1),vec2f(-1,3));
@@ -32,13 +32,69 @@ fn layer(tex:texture_2d<f32>,p:vec2f)->vec4f {
   return vec4f(s.rgb,select(0.,s.a,all(uv>=vec2f(0))&&all(uv<=vec2f(1))));
 }
 fn over(background:vec3f,s:vec4f)->vec3f {return mix(background,s.rgb,s.a);}
+fn streak(d:vec2f,velocity:vec2f,tail:f32,width:f32)->f32 {
+  let along=normalize(velocity);
+  let x=dot(d,along);
+  let y=dot(d,vec2f(-along.y,along.x));
+  let tip=clamp(x,-tail,0.);
+  return exp(-((x-tip)*(x-tip)+y*y)/(width*width))*(1.+.72*tip/tail);
+}
+fn stagLight(uv:vec2f,paint:vec3f,t:f32)->vec3f {
+  let origin=vec2f(.743,.109);
+  let local=(uv-origin)*vec2f(.75,1.);
+  let envelope=smoothstep(.015,.075,t)*(1.-smoothstep(.20,.33,t));
+  let reach=max(0.,t-.035)*1.23;
+  let sweep=exp(-pow((length(local)-reach)/.034,2.));
+  // Isolate the painted cyan tines above the brow, in the moving chapel's UVs.
+  let mask=smoothstep(.39,.74,paint.g)*smoothstep(.06,.23,paint.b-paint.r)
+    *smoothstep(.64,.72,uv.x)*(1.-smoothstep(.095,.15,uv.y));
+  var light=vec3f(.37,.94,1.)*mask*(.30+2.2*sweep)*envelope;
+  for(var i=0;i<16;i++){
+    let f=f32(i);
+    let u=clamp((t-.075-.006*f)/.24,0.,1.);
+    let pos=mix(origin,vec2f(.11,.135),u)+vec2f(.014*sin(9.*u+f),-.058*sin(3.14159*u)+.016*sin(f*2.4));
+    let d=(uv-pos)*vec2f(.75,1.);
+    light+=vec3f(.20,.70,.95)*exp(-dot(d,d)*140000.)*sin(3.14159*u);
+  }
+  return light;
+}
+fn burst(p:vec2f,t:f32)->vec3f {
+  let hit=.52;
+  let dt=(t-hit)*6.;
+  if(dt<0. || dt>2.65){return vec3f(0);}
+  let d=p-swordPoint(TIP,t);
+  let flash=exp(-dt*5.5)*smoothstep(0.,.045,dt);
+  let ray=rotate(d,-.30);
+  var light=vec3f(1.,.72,.32)*flash*(1.4*exp(-dot(d,d)/340.)+
+    2.*exp(-abs(ray.x)/32.-abs(ray.y)/1.4)+2.*exp(-abs(ray.x)/1.7-abs(ray.y)/29.));
+  for(var i=0;i<40;i++){
+    let f=f32(i);
+    let long=i<11;
+    let seed=fract(f*.618034);
+    let birth=hit+select(.1*seed,.023*seed,long);
+    let age=(t-birth)*6.;
+    let life=select(1.1+.85*seed,.50+.35*seed,long);
+    if(age<0. || age>life){continue;}
+    let a=-.72+1.55*fract(f*.381966+.09);
+    let v=vec2f(cos(a),sin(a))*select(20.+42.*seed,118.+116.*seed,long);
+    let center=swordPoint(TIP,birth)+v*age+vec2f(0,14.)*age*age;
+    let delta=p-center;
+    let fade=smoothstep(0.,.045,age)*(1.-smoothstep(life*.34,life,age));
+    let tail=select(2.,min(31.,3.+age*100.),long);
+    let core=streak(delta,v+vec2f(0,28.*age),tail,select(1.65,1.65,long));
+    light+=vec3f(1.,.49+.27*seed,.13)*(core+.20*exp(-dot(delta,delta)/27.))*fade;
+  }
+  return light;
+}
 @fragment fn fragment(@builtin(position) pixel:vec4f)->@location(0) vec4f {
   let uv=vec2f(fract(pixel.x/540.),pixel.y/720.);
-  let t=select(0.,phase,pixel.x>=540.);
+  let strong=settings.y>.5 && pixel.x>=540.;
+  let t=select(0.,settings.x,settings.y>.5 || pixel.x>=540.);
   let angle=t*TAU;
   let bgUV=(uv-.5)*.975+.5+vec2f(.006*sin(angle),.003*(1.-cos(angle)));
   var color=textureSampleLevel(chapel,linearSampler,bgUV,0.).rgb;
   color*=1.+.10*smoothstep(.55,1.,uv.x)*(1.-smoothstep(.28,.50,uv.y))*sin(angle);
+  if(strong){color+=stagLight(bgUV,color,t);}
   let rest=(uv-vec2f(.022,.12))/1.01;
   let p=rest*SIZE;
   let freeEnd=smoothstep(.61,.98,rest.x);
@@ -69,5 +125,6 @@ fn over(background:vec3f,s:vec4f)->vec3f {return mix(background,s.rgb,s.a);}
     let fade=smoothstep(0.,.08,age)*(1.-smoothstep(.5,1.45,age));
     color+=vec3f(1.,.58,.19)*glow*fade;
   }
+  if(strong){color+=burst(p,t);}
   return vec4f(color,1);
 }
