@@ -6,6 +6,8 @@
 @group(0) @binding(5) var linearSampler: sampler;
 @group(0) @binding(6) var<uniform> settings: vec2f;
 
+@group(0) @binding(7) var strikePoses: texture_2d<f32>;
+
 @vertex fn vertex(@builtin(vertex_index) i:u32)->@builtin(position) vec4f {
   let p=array(vec2f(-1,-1),vec2f(3,-1),vec2f(-1,3));
   return vec4f(p[i],0,1);
@@ -172,7 +174,8 @@ fn shardWave(uv:vec2f,age:f32,near:bool)->vec3f {
 }
 @fragment fn fragment(@builtin(position) pixel:vec4f)->@location(0) vec4f {
   let uv=vec2f(fract(pixel.x/540.),pixel.y/720.);
-  let storm=settings.y>4.5 && pixel.x>=540.;
+  let drawn=settings.y>5.5 && pixel.x>=540.;
+  let storm=settings.y>5.5 || (settings.y>4.5 && pixel.x>=540.);
   let world=settings.y>4.5 || (settings.y>3.5 && pixel.x>=540.);
   let impact=settings.y>3.5 || (settings.y>2.5 && pixel.x>=540.);
   let scene=settings.y>2.5 || (settings.y>1.5 && pixel.x>=540.);
@@ -194,6 +197,28 @@ fn shardWave(uv:vec2f,age:f32,near:bool)->vec3f {
       energy*(.15+.85*shaft)*(1.-.66*uv.y)*vec3f(.38,.30,.18);
   }
   if(storm){color+=shardWave(uv,age,false);}
+  if(drawn){
+    let seconds=t*6.;
+    // Animate on held drawings. The passing drawing bridges the fast cut and the slower recovery.
+    let passing=(seconds>=2.99 && seconds<3.12) || (seconds>=4.15 && seconds<4.32);
+    let finish=seconds>=3.12 && seconds<4.15;
+    let frame=select(select(0.,1.,passing),2.,finish);
+    let coil=smoothstep(2.25,2.95,seconds);
+    let drive=smoothstep(2.95,3.16,seconds);
+    let recover=smoothstep(3.46,4.48,seconds);
+    let shift=-.042*coil+.101*drive-.059*recover;
+    let lean=-.046*coil+.12*drive-.074*recover;
+    let card=uv*vec2f(.75,1.);
+    let base=vec2f(.375,.85);
+    let samplePoint=base+rotate(card-base-vec2f(shift,.015*drive-.015*recover),-lean);
+    let local=(samplePoint-vec2f(-.12,.075))/.99;
+    let sprite=textureSampleLevel(strikePoses,linearSampler,
+      vec2f((frame+clamp(local.x,.001,.999))/3.,clamp(local.y,0.,1.)),0.);
+    let inside=all(local>=vec2f(0)) && all(local<=vec2f(1));
+    color=over(color,vec4f(litPaint(sprite.rgb,energy*vec3f(.9,.6,.35)),select(0.,sprite.a,inside)));
+    color+=shardWave(uv,age,true)*mix(.22,1.,smoothstep(.08,.24,length(uv-vec2f(.51,.25))));
+    return vec4f(color,1.);
+  }
   let litBackground=color;
   let rest=(uv-vec2f(.022,.12))/1.01;
   let swing=select(0.,-.24*smoothstep(.31,.475,t)+1.24*smoothstep(.483,.52,t)
