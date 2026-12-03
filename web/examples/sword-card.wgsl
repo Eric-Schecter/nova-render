@@ -101,17 +101,56 @@ fn driftingField(uv:vec2f,t:f32,grid:vec2f,travel:vec2f,warm:bool)->vec3f {
   let energy=exp(-dot(q,q))+.17*exp(-dot(d,d)/(15.*radius*radius));
   return select(vec3f(.25,.68,.96),vec3f(1.,.63,.23),warm)*energy*(.67+.33*cos(phase));
 }
+const IMPACT=0.52;
+fn strikePose(t:f32)->f32 {
+  // Lift slowly, snap through in 150 ms, hold, then settle.
+  return .30*smoothstep(.28,.485,t)+1.05*smoothstep(.495,IMPACT,t)
+    -1.35*smoothstep(.54,.83,t);
+}
+fn impactSpray(p:vec2f,age:f32)->vec3f {
+  if(age<0. || age>1.65){return vec3f(0);}
+  let joints=ELBOW+rotate(WRIST+rotate(TIP-WRIST,.14*1.35)-ELBOW,-.058*1.35);
+  let delta=p-joints;
+  let flash=exp(-age*17.);
+  var light=vec3f(1.,.80,.46)*flash*(exp(-dot(delta,delta)/820.)+
+    exp(-abs(delta.y)/2.-abs(delta.x)/65.));
+  // Eight shells of 36 seeded rays. Evaluate only the angular cell and its neighbours.
+  for(var i=0;i<8;i++){
+    let shell=f32(i);
+    let gravity=vec2f(0,36.+shell*5.);
+    let d=delta-gravity*age*age;
+    let sector=atan2(d.y,d.x)*36./TAU+18.;
+    for(var j=-1;j<=1;j++){
+      let cell=floor(sector)+f32(j);
+      let id=cell-36.*floor(cell/36.)+36.*shell;
+      let rand=fract(sin(id*17.31+4.1)*4178.56);
+      let theta=(cell+.12+.76*rand-18.)*TAU/36.;
+      let dir=vec2f(cos(theta),sin(theta));
+      let speed=110.+shell*72.+110.*rand;
+      let radius=speed*(1.-exp(-2.*age))*.5;
+      let offset=d-dir*radius;
+      let life=.34+.13*shell+.26*rand;
+      let fade=1.-smoothstep(life*.27,life,age);
+      let tail=max(1.,min(radius,.055*speed*exp(-2.*age)));
+      light+=vec3f(1.,.36+.48*rand,.12+.24*rand)*streak(offset,dir,tail,1.+1.4*rand)*fade;
+    }
+  }
+  return light;
+}
 @fragment fn fragment(@builtin(position) pixel:vec4f)->@location(0) vec4f {
   let uv=vec2f(fract(pixel.x/540.),pixel.y/720.);
-  let scene=settings.y>1.5 && pixel.x>=540.;
+  let impact=settings.y>2.5 && pixel.x>=540.;
+  let scene=settings.y>2.5 || (settings.y>1.5 && pixel.x>=540.);
   let strong=settings.y>1.5 || (settings.y>.5 && pixel.x>=540.);
   let t=select(0.,settings.x,settings.y>.5 || pixel.x>=540.);
   let angle=t*TAU;
+  let pose=select(lift(t),strikePose(t),impact);
+  let ambient=select(1.,.16,impact);
   let bgUV=(uv-.5)*.975+.5+vec2f(.006*sin(angle),.003*(1.-cos(angle)));
   var color=textureSampleLevel(chapel,linearSampler,bgUV,0.).rgb;
   color*=1.+.10*smoothstep(.55,1.,uv.x)*(1.-smoothstep(.28,.50,uv.y))*sin(angle);
   if(strong){color+=stagLight(bgUV,color,t);}
-  if(scene){color+=driftingField(bgUV,t,vec2f(9,12),vec2f(7,-9),false);}
+  if(scene){color+=ambient*driftingField(bgUV,t,vec2f(9,12),vec2f(7,-9),false);}
   let rest=(uv-vec2f(.022,.12))/1.01;
   let p=rest*SIZE;
   let freeEnd=smoothstep(.61,.98,rest.x);
@@ -121,9 +160,9 @@ fn driftingField(uv:vec2f,t:f32,grid:vec2f,travel:vec2f,warm:bool)->vec3f {
   let chest=exp(-dot((rest-vec2f(.51,.38))*vec2f(4,6),(rest-vec2f(.51,.38))*vec2f(4,6)));
   color=over(color,layer(torso,p+vec2f(-6.*hair,2.4*chest)*sin(angle)));
   color=over(color,layer(cape,cloth));
-  let arm=ELBOW+rotate(p-ELBOW,-armAngle(t));
+  let arm=ELBOW+rotate(p-ELBOW,.058*pose);
   color=over(color,layer(forearm,arm));
-  let hand=WRIST+rotate(arm-WRIST,-handAngle(t));
+  let hand=WRIST+rotate(arm-WRIST,-.14*pose);
   let steel=layer(weapon,hand);
   let edge=exp(-pow((hand.x-.435*hand.y-1.)/4.,2.))*(1.-smoothstep(370.,396.,hand.y));
   let sweep=exp(-pow((hand.y-(450.-970.*t))/29.,2.))*sin(.5*angle);
@@ -133,7 +172,7 @@ fn driftingField(uv:vec2f,t:f32,grid:vec2f,travel:vec2f,warm:bool)->vec3f {
     let f=f32(i);
     let birth=.29+.018*f;
     let age=(t-birth)*6.;
-    if(age<0. || age>1.45){continue;}
+    if(impact || age<0. || age>1.45){continue;}
     let start=swordPoint(TIP,birth);
     let speed=vec2f(9.+23.*fract(f*.618),-13.-16.*fract(f*.373));
     let center=start+speed*age+vec2f(2.4,3.)*age*age;
@@ -142,10 +181,11 @@ fn driftingField(uv:vec2f,t:f32,grid:vec2f,travel:vec2f,warm:bool)->vec3f {
     let fade=smoothstep(0.,.08,age)*(1.-smoothstep(.5,1.45,age));
     color+=vec3f(1.,.58,.19)*glow*fade;
   }
-  if(strong){color+=burst(p,t);}
+  if(impact){color+=impactSpray(p,(t-IMPACT)*6.);}
+  else if(strong){color+=burst(p,t);}
   if(scene){
     let clearance=smoothstep(.08,.23,length((rest-vec2f(.49,.22))*vec2f(.8,1.)));
-    color+=driftingField(uv,t,vec2f(5,6),vec2f(3,-5),true)*clearance;
+    color+=ambient*driftingField(uv,t,vec2f(5,6),vec2f(3,-5),true)*clearance;
   }
   return vec4f(color,1);
 }

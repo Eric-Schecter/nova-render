@@ -3,7 +3,7 @@ import { onMounted, onBeforeUnmount, ref } from 'vue'
 import { withBase } from 'vitepress'
 import shader from '../../../web/examples/sword-card.wgsl?raw'
 const canvas = ref(null),
-  comparison = ref(2),
+  comparison = ref(3),
   playing = ref(false),
   seconds = ref(0),
   ready = ref(false),
@@ -127,14 +127,15 @@ onBeforeUnmount(() => {
     <label
       >Comparison
       <select v-model="comparison" :disabled="!ready" @change="draw">
+        <option :value="3">Scene particles / Impact burst</option>
         <option :value="2">Awakened / Scene particles</option>
         <option :value="1">Restrained / Awakened</option>
         <option :value="0">Still / Restrained</option>
       </select></label
     >
     <div class="labels">
-      <span>{{ comparison === 2 ? 'Awakened' : comparison ? 'Restrained' : 'Still illustration' }}</span
-      ><span>{{ comparison === 2 ? 'Scene particles' : comparison ? 'Awakened' : 'Restrained' }}</span>
+      <span>{{ comparison === 3 ? 'Scene particles' : comparison === 2 ? 'Awakened' : comparison ? 'Restrained' : 'Still illustration' }}</span
+      ><span>{{ comparison === 3 ? 'Impact burst' : comparison === 2 ? 'Scene particles' : comparison ? 'Awakened' : 'Restrained' }}</span>
     </div>
     <canvas
       ref="canvas"
