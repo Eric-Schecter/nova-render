@@ -60,6 +60,7 @@ export default defineConfig({
           { text: '29 · Mountains', link: '/examples/mountain-styles' },
           { text: '30 · Trees and grass', link: '/examples/vegetation-styles' },
           { text: "31 · Valley", link: "/examples/valley" },
+          { text: "32 · Animated sword knight", link: "/examples/sword-card" },
         ],
       },
       {
