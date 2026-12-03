@@ -137,9 +137,21 @@ fn impactSpray(p:vec2f,age:f32)->vec3f {
   }
   return light;
 }
+// A broad front crosses the illustration diagonally; bright shafts pass behind the figure.
+fn illumination(uv:vec2f,seconds:f32)->f32 {
+  let age=seconds-.19*dot(uv,vec2f(.38,.62));
+  return smoothstep(0.,.075,age)*exp(-2.4*max(age-.1,0.))*
+    (1.-smoothstep(1.45,2.1,age));
+}
+fn litPaint(rgb:vec3f,light:vec3f)->vec3f {
+  // Preserve ink blacks and roll off the existing painted highlights.
+  let base=clamp(rgb,vec3f(0),vec3f(1));
+  return rgb+(1.-base)*(1.-exp(-light*(.045+sqrt(base))));
+}
 @fragment fn fragment(@builtin(position) pixel:vec4f)->@location(0) vec4f {
   let uv=vec2f(fract(pixel.x/540.),pixel.y/720.);
-  let impact=settings.y>2.5 && pixel.x>=540.;
+  let world=settings.y>3.5 && pixel.x>=540.;
+  let impact=settings.y>3.5 || (settings.y>2.5 && pixel.x>=540.);
   let scene=settings.y>2.5 || (settings.y>1.5 && pixel.x>=540.);
   let strong=settings.y>1.5 || (settings.y>.5 && pixel.x>=540.);
   let t=select(0.,settings.x,settings.y>.5 || pixel.x>=540.);
@@ -151,6 +163,13 @@ fn impactSpray(p:vec2f,age:f32)->vec3f {
   color*=1.+.10*smoothstep(.55,1.,uv.x)*(1.-smoothstep(.28,.50,uv.y))*sin(angle);
   if(strong){color+=stagLight(bgUV,color,t);}
   if(scene){color+=ambient*driftingField(bgUV,t,vec2f(9,12),vec2f(7,-9),false);}
+  let energy=select(0.,illumination(uv,(t-IMPACT)*6.),world);
+  if(world){
+    let shaft=pow(.5+.5*cos(32.*(bgUV.x+.39*bgUV.y)+1.6*sin(9.*bgUV.x)),4.);
+    color=litPaint(color,energy*vec3f(1.9,1.35,.85))+
+      energy*(.15+.85*shaft)*(1.-.66*uv.y)*vec3f(.38,.30,.18);
+  }
+  let litBackground=color;
   let rest=(uv-vec2f(.022,.12))/1.01;
   let p=rest*SIZE;
   let freeEnd=smoothstep(.61,.98,rest.x);
@@ -158,10 +177,13 @@ fn impactSpray(p:vec2f,age:f32)->vec3f {
   let cloth=p-freeEnd*vec2f(4.5*sin(2.*angle),13.*(sin(angle+lag)-sin(lag)));
   let hair=(1.-smoothstep(.20,.46,rest.x))*smoothstep(.09,.18,rest.x)*(1.-smoothstep(.20,.31,rest.y));
   let chest=exp(-dot((rest-vec2f(.51,.38))*vec2f(4,6),(rest-vec2f(.51,.38))*vec2f(4,6)));
-  color=over(color,layer(torso,p+vec2f(-6.*hair,2.4*chest)*sin(angle)));
-  color=over(color,layer(cape,cloth));
+  let body=layer(torso,p+vec2f(-6.*hair,2.4*chest)*sin(angle));
+  color=over(color,body);
+  let fabric=layer(cape,cloth);
+  color=over(color,fabric);
   let arm=ELBOW+rotate(p-ELBOW,.058*pose);
-  color=over(color,layer(forearm,arm));
+  let sleeve=layer(forearm,arm);
+  color=over(color,sleeve);
   let hand=WRIST+rotate(arm-WRIST,-.14*pose);
   let steel=layer(weapon,hand);
   let edge=exp(-pow((hand.x-.435*hand.y-1.)/4.,2.))*(1.-smoothstep(370.,396.,hand.y));
@@ -181,7 +203,16 @@ fn impactSpray(p:vec2f,age:f32)->vec3f {
     let fade=smoothstep(0.,.08,age)*(1.-smoothstep(.5,1.45,age));
     color+=vec3f(1.,.58,.19)*glow*fade;
   }
-  if(impact){color+=impactSpray(p,(t-IMPACT)*6.);}
+  if(world){
+    let skinGuard=smoothstep(.065,.24,length(rest-vec2f(.49,.22)));
+    // The painted layers already occlude the chapel shafts. Light their surfaces separately.
+    let cover=1.-(1.-body.a)
+      *(1.-fabric.a)*(1.-sleeve.a)*(1.-steel.a);
+    let paint=color-litBackground*(1.-cover);
+    color=litBackground*(1.-cover)+cover*litPaint(paint/max(cover,.001),
+      energy*mix(.58,1.25,skinGuard)*vec3f(1.5,.91,.43));
+  }
+  else if(impact){color+=impactSpray(p,(t-IMPACT)*6.);}
   else if(strong){color+=burst(p,t);}
   if(scene){
     let clearance=smoothstep(.08,.23,length((rest-vec2f(.49,.22))*vec2f(.8,1.)));
