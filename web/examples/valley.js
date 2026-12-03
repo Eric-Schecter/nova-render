@@ -332,11 +332,18 @@ function valleyScene(directory) {
   const profile = new Float32Array(stride * stride)
   const spacing = tileExtent / mapSize
   for (let j = 0; j < stride; j++)
-    for (let i = 0; i < stride; i++)
-      profile[j * stride + i] = rockProfile(
-        tileMinX + (i - 0.5) * spacing,
-        tileMinZ + (j - 0.5) * spacing,
-      )
+    for (let i = 0; i < stride; i++) {
+      const x = tileMinX + (i - 0.5) * spacing,
+        z = tileMinZ + (j - 0.5) * spacing
+      // Integrate the discontinuous height across the texel before differentiating.
+      const q = spacing * 0.25
+      profile[j * stride + i] =
+        0.25 *
+        (rockProfile(x - q, z - q) +
+          rockProfile(x + q, z - q) +
+          rockProfile(x - q, z + q) +
+          rockProfile(x + q, z + q))
+    }
   for (let row = 0; row < mapSize; row++)
     for (let col = 0; col < mapSize; col++) {
       const h = tileExtent / mapSize,
@@ -361,12 +368,29 @@ function valleyScene(directory) {
       const grain = 1 + mask * (2.8 * profile[at] - 0.027)
       for (let c = 0; c < 3; c++)
         tileColor[k + c] = Math.min(255, Math.round(grain * sampleWorld(pixels, x, z, c)))
-      const nx =
-        (sampleWorld(normals, x, z, 0) - 128) / 127 +
-        (mask * (profile[at - 1] - profile[at + 1])) / (2 * h)
-      const ny =
-        (sampleWorld(normals, x, z, 1) - 128) / 127 +
-        (mask * (profile[at - stride] - profile[at + stride])) / (2 * h)
+      // Sobel slopes average across the joint as well as along the derivative axis.
+      const left = at - 1,
+        right = at + 1,
+        top = at - stride,
+        bottom = at + stride
+      const dx =
+        (profile[left - stride] +
+          2 * profile[left] +
+          profile[left + stride] -
+          profile[right - stride] -
+          2 * profile[right] -
+          profile[right + stride]) /
+        (8 * h)
+      const dz =
+        (profile[top - 1] +
+          2 * profile[top] +
+          profile[top + 1] -
+          profile[bottom - 1] -
+          2 * profile[bottom] -
+          profile[bottom + 1]) /
+        (8 * h)
+      const nx = (sampleWorld(normals, x, z, 0) - 128) / 127 + mask * dx
+      const ny = (sampleWorld(normals, x, z, 1) - 128) / 127 + mask * dz
       const nz = (sampleWorld(normals, x, z, 2) - 128) / 127,
         length = Math.hypot(nx, ny, nz)
       tileNormal.set(
