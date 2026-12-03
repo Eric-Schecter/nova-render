@@ -86,15 +86,32 @@ fn burst(p:vec2f,t:f32)->vec3f {
   }
   return light;
 }
+// One drifting sprite per wrapping cell. Fade at cell edges keeps respawns invisible.
+fn driftingField(uv:vec2f,t:f32,grid:vec2f,travel:vec2f,warm:bool)->vec3f {
+  let field=uv*grid-travel*t;
+  let cell=floor(field);
+  let wrapped=cell-floor(cell/abs(travel))*abs(travel);
+  let seed=fract(sin(dot(wrapped,vec2f(23.17,71.63))+grid.x)*4375.35);
+  let phase=TAU*(t+seed);
+  let center=vec2f(.5)+.22*vec2f(sin(phase),cos(phase+seed*7.));
+  let d=(fract(field)-center)*vec2f(540.,720.)/grid;
+  let radius=select(.95,1.65,warm)*(.7+seed);
+  let axis=rotate(d,-.76);
+  let q=axis/vec2f(radius,select(1.4,3.7,warm)*radius);
+  let energy=exp(-dot(q,q))+.17*exp(-dot(d,d)/(15.*radius*radius));
+  return select(vec3f(.25,.68,.96),vec3f(1.,.63,.23),warm)*energy*(.67+.33*cos(phase));
+}
 @fragment fn fragment(@builtin(position) pixel:vec4f)->@location(0) vec4f {
   let uv=vec2f(fract(pixel.x/540.),pixel.y/720.);
-  let strong=settings.y>.5 && pixel.x>=540.;
+  let scene=settings.y>1.5 && pixel.x>=540.;
+  let strong=settings.y>1.5 || (settings.y>.5 && pixel.x>=540.);
   let t=select(0.,settings.x,settings.y>.5 || pixel.x>=540.);
   let angle=t*TAU;
   let bgUV=(uv-.5)*.975+.5+vec2f(.006*sin(angle),.003*(1.-cos(angle)));
   var color=textureSampleLevel(chapel,linearSampler,bgUV,0.).rgb;
   color*=1.+.10*smoothstep(.55,1.,uv.x)*(1.-smoothstep(.28,.50,uv.y))*sin(angle);
   if(strong){color+=stagLight(bgUV,color,t);}
+  if(scene){color+=driftingField(bgUV,t,vec2f(9,12),vec2f(7,-9),false);}
   let rest=(uv-vec2f(.022,.12))/1.01;
   let p=rest*SIZE;
   let freeEnd=smoothstep(.61,.98,rest.x);
@@ -126,5 +143,9 @@ fn burst(p:vec2f,t:f32)->vec3f {
     color+=vec3f(1.,.58,.19)*glow*fade;
   }
   if(strong){color+=burst(p,t);}
+  if(scene){
+    let clearance=smoothstep(.08,.23,length((rest-vec2f(.49,.22))*vec2f(.8,1.)));
+    color+=driftingField(uv,t,vec2f(5,6),vec2f(3,-5),true)*clearance;
+  }
   return vec4f(color,1);
 }

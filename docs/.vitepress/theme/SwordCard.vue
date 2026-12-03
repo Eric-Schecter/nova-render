@@ -3,7 +3,7 @@ import { onMounted, onBeforeUnmount, ref } from 'vue'
 import { withBase } from 'vitepress'
 import shader from '../../../web/examples/sword-card.wgsl?raw'
 const canvas = ref(null),
-  enhanced = ref(true),
+  comparison = ref(2),
   playing = ref(false),
   seconds = ref(0),
   ready = ref(false),
@@ -20,7 +20,7 @@ function draw() {
   device.queue.writeBuffer(
     uniform,
     0,
-    new Float32Array([(seconds.value % 6) / 6, Number(enhanced.value)]),
+    new Float32Array([(seconds.value % 6) / 6, Number(comparison.value)]),
   )
   const cmd = device.createCommandEncoder()
   const pass = cmd.beginRenderPass({
@@ -126,14 +126,15 @@ onBeforeUnmount(() => {
   <div>
     <label
       >Comparison
-      <select v-model="enhanced" :disabled="!ready" @change="draw">
-        <option :value="true">Restrained / Awakened</option>
-        <option :value="false">Still / Restrained</option>
+      <select v-model="comparison" :disabled="!ready" @change="draw">
+        <option :value="2">Awakened / Scene particles</option>
+        <option :value="1">Restrained / Awakened</option>
+        <option :value="0">Still / Restrained</option>
       </select></label
     >
     <div class="labels">
-      <span>{{ enhanced ? 'Restrained' : 'Still illustration' }}</span
-      ><span>{{ enhanced ? 'Awakened' : 'Restrained' }}</span>
+      <span>{{ comparison === 2 ? 'Awakened' : comparison ? 'Restrained' : 'Still illustration' }}</span
+      ><span>{{ comparison === 2 ? 'Scene particles' : comparison ? 'Awakened' : 'Restrained' }}</span>
     </div>
     <canvas
       ref="canvas"
