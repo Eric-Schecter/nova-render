@@ -148,9 +148,32 @@ fn litPaint(rgb:vec3f,light:vec3f)->vec3f {
   let base=clamp(rgb,vec3f(0),vec3f(1));
   return rgb+(1.-base)*(1.-exp(-light*(.045+sqrt(base))));
 }
+// Each cell owns a shard in a translating, rotated lattice. Its birth time follows
+// the slash across the card, so the wake fills the chapel without a tip emitter.
+fn shardWave(uv:vec2f,age:f32,near:bool)->vec3f {
+  if(age<0. || age>1.55){return vec3f(0);}
+  let spacing=select(34.,63.,near);
+  let motion=select(155.,340.,near)*(1.-exp(-2.8*age));
+  let xy=rotate(uv*vec2f(540.,720.),.58)-vec2f(motion,30.*age*age);
+  let cell=floor(xy/spacing);
+  let seed=fract(sin(dot(cell,vec2f(37.73,91.17)))*4375.23);
+  let other=fract(seed*67.31);
+  let center=(cell+.18+.64*vec2f(seed,other))*spacing;
+  let birthPos=rotate(center,-.58)/vec2f(540.,720.);
+  let localAge=age-.28*clamp(.48*birthPos.x+.52*(1.-birthPos.y),0.,1.)-.085*other;
+  let fade=smoothstep(0.,.047,localAge)*(1.-smoothstep(.18+.14*seed,.72+.50*other,localAge));
+  let d=rotate(xy-center,.46*(seed-.5)+.32*sin(5.*age+seed*TAU));
+  let radius=select(.8,1.55,near)*(1.+seed);
+  let lengthPx=radius*(2.+4.*other);
+  let diamond=max(0.,1.-abs(d.x)/lengthPx-abs(d.y)/radius);
+  let halo=.27*exp(-dot(d,d)/(5.*radius*radius));
+  let tint=mix(vec3f(.28,.82,1.),vec3f(1.,.69,.21),select(.12,.92,near));
+  return tint*(2.1*diamond+halo)*fade;
+}
 @fragment fn fragment(@builtin(position) pixel:vec4f)->@location(0) vec4f {
   let uv=vec2f(fract(pixel.x/540.),pixel.y/720.);
-  let world=settings.y>3.5 && pixel.x>=540.;
+  let storm=settings.y>4.5 && pixel.x>=540.;
+  let world=settings.y>4.5 || (settings.y>3.5 && pixel.x>=540.);
   let impact=settings.y>3.5 || (settings.y>2.5 && pixel.x>=540.);
   let scene=settings.y>2.5 || (settings.y>1.5 && pixel.x>=540.);
   let strong=settings.y>1.5 || (settings.y>.5 && pixel.x>=540.);
@@ -163,28 +186,33 @@ fn litPaint(rgb:vec3f,light:vec3f)->vec3f {
   color*=1.+.10*smoothstep(.55,1.,uv.x)*(1.-smoothstep(.28,.50,uv.y))*sin(angle);
   if(strong){color+=stagLight(bgUV,color,t);}
   if(scene){color+=ambient*driftingField(bgUV,t,vec2f(9,12),vec2f(7,-9),false);}
-  let energy=select(0.,illumination(uv,(t-IMPACT)*6.),world);
+  let age=(t-IMPACT)*6.;
+  let energy=select(0.,illumination(uv,(t-IMPACT)*6.),world)*select(1.,.32,storm);
   if(world){
     let shaft=pow(.5+.5*cos(32.*(bgUV.x+.39*bgUV.y)+1.6*sin(9.*bgUV.x)),4.);
     color=litPaint(color,energy*vec3f(1.9,1.35,.85))+
       energy*(.15+.85*shaft)*(1.-.66*uv.y)*vec3f(.38,.30,.18);
   }
+  if(storm){color+=shardWave(uv,age,false);}
   let litBackground=color;
   let rest=(uv-vec2f(.022,.12))/1.01;
-  let p=rest*SIZE;
+  let swing=select(0.,-.24*smoothstep(.31,.475,t)+1.24*smoothstep(.483,.52,t)
+    -.19*smoothstep(.54,.60,t)-.81*smoothstep(.62,.84,t),storm);
+  let pivot=vec2f(225,580);
+  let p=pivot+rotate(rest*SIZE-pivot-vec2f(12.,3.)*swing,-.32*swing);
   let freeEnd=smoothstep(.61,.98,rest.x);
   let lag=rest.x*4.-rest.y*3.-.6;
-  let cloth=p-freeEnd*vec2f(4.5*sin(2.*angle),13.*(sin(angle+lag)-sin(lag)));
+  let cloth=p-freeEnd*vec2f(4.5*sin(2.*angle),13.*(sin(angle+lag)-sin(lag))+select(0.,24.*strikePose(t-.032),storm));
   let hair=(1.-smoothstep(.20,.46,rest.x))*smoothstep(.09,.18,rest.x)*(1.-smoothstep(.20,.31,rest.y));
   let chest=exp(-dot((rest-vec2f(.51,.38))*vec2f(4,6),(rest-vec2f(.51,.38))*vec2f(4,6)));
   let body=layer(torso,p+vec2f(-6.*hair,2.4*chest)*sin(angle));
   color=over(color,body);
   let fabric=layer(cape,cloth);
   color=over(color,fabric);
-  let arm=ELBOW+rotate(p-ELBOW,.058*pose);
+  let arm=ELBOW+rotate(p-ELBOW,.058*pose+.012*swing);
   let sleeve=layer(forearm,arm);
   color=over(color,sleeve);
-  let hand=WRIST+rotate(arm-WRIST,-.14*pose);
+  let hand=WRIST+rotate(arm-WRIST,-.14*pose-.04*swing);
   let steel=layer(weapon,hand);
   let edge=exp(-pow((hand.x-.435*hand.y-1.)/4.,2.))*(1.-smoothstep(370.,396.,hand.y));
   let sweep=exp(-pow((hand.y-(450.-970.*t))/29.,2.))*sin(.5*angle);
@@ -218,5 +246,6 @@ fn litPaint(rgb:vec3f,light:vec3f)->vec3f {
     let clearance=smoothstep(.08,.23,length((rest-vec2f(.49,.22))*vec2f(.8,1.)));
     color+=ambient*driftingField(uv,t,vec2f(5,6),vec2f(3,-5),true)*clearance;
   }
+  if(storm){color+=shardWave(uv,age,true)*mix(.22,1.,smoothstep(32.,88.,distance(p,vec2f(253,152))));}
   return vec4f(color,1);
 }
