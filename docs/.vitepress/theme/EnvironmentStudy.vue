@@ -8,7 +8,7 @@ const props = defineProps({
 })
 const canvas = ref(null)
 const stylized = ref(false)
-const geometric = ref(false)
+const geometric = ref(0)
 const scattering = ref(false)
 const elevation = ref(65)
 const ready = ref(false)
@@ -53,8 +53,13 @@ function chooseSky(value) {
 }
 
 function chooseGeometry(value) {
+  cancelAnimationFrame(animation)
   geometric.value = value
-  draw()
+  function frame() {
+    draw()
+    if (value === 2) animation = requestAnimationFrame(frame)
+  }
+  frame()
 }
 
 function choose(value) {
@@ -126,8 +131,9 @@ onBeforeUnmount(() => {
     <div v-if="scene === 1" class="controls" role="group" aria-label="Wave geometry">
       <button
         v-for="option in [
-          { value: false, label: 'Flat normal waves' },
-          { value: true, label: 'Gerstner geometry' },
+          { value: 0, label: 'Flat normal waves' },
+          { value: 1, label: 'Gerstner geometry' },
+          { value: 2, label: 'Interactive ripples' },
         ]"
         :key="option.label"
         type="button"
@@ -177,7 +183,18 @@ onBeforeUnmount(() => {
         <input type="range" min="0" max="6" step="0.01" v-model.number="seconds" @input="draw"
       /></label>
     </div>
-    <canvas ref="canvas" :aria-label="label" />
+    <p v-if="scene === 1 && geometric === 2">
+      Click or tap the water near the breakwater to send a ripple toward it.
+    </p>
+    <canvas
+      @pointerdown="
+        (event) =>
+          geometric === 2 &&
+          study.drop(event.offsetX / canvas.clientWidth, event.offsetY / canvas.clientHeight)
+      "
+      ref="canvas"
+      :aria-label="label"
+    />
     <p v-if="error" role="alert">{{ error }}</p>
   </div>
 </template>

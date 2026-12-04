@@ -221,6 +221,20 @@ fn waveSurface(p: vec2f) -> WaterSurface {
   return WaterSurface(position,normalize(cross(tz,tx)));
 }
 
+@group(0) @binding(1) var<storage,read> heights: array<f32>;
+fn waveCell(c:vec2i)->f32 {
+  if(any(c<vec2i(0)) || any(c>=vec2i(192))){return 0.;}
+  return heights[c.y*192+c.x];
+}
+fn fluidHeight(h:f32)->f32 {return select(h,0.,h == -8.);}
+fn rippleHeight(p:vec2f)->f32 {
+  let q=(p+vec2f(16,5))*6.-.5;
+  let c=vec2i(floor(q));
+  let a=fract(q);
+  return mix(mix(fluidHeight(waveCell(c)),fluidHeight(waveCell(c+vec2i(1,0))),a.x),
+    mix(fluidHeight(waveCell(c+vec2i(0,1))),fluidHeight(waveCell(c+vec2i(1,1))),a.x),a.y);
+}
+fn obstacle(p:vec2f)->bool {return waveCell(vec2i(floor((p+vec2f(16,5))*6.))) == -8.;}
 struct WaterVertex {
   @builtin(position) clip: vec4f,
   @location(0) param: vec2f,
@@ -236,7 +250,10 @@ struct WaterVertex {
   let span = 1.4 + z*WATER_FIELD*study.width/study.height;
   let p = WATER_EYE.xz + vec2f((2*u-1)*span,z);
   let surface = waveSurface(p);
-  let world = select(vec3f(p.x,0,p.y),surface.position,study.geometric!=0u);
+  var world = select(vec3f(p.x,0,p.y),surface.position,study.geometric!=0u);
+  if(study.geometric==2u){
+    world=vec3f(p.x,select(rippleHeight(p),.27,obstacle(p)),p.y);
+  }
   let delta = world-WATER_EYE;
   let forward = normalize(vec3f(0,-.035,1));
   let up = normalize(vec3f(0,1,.035));
@@ -252,7 +269,12 @@ struct WaterVertex {
   let t = distance(input.world,WATER_EYE);
   let d = normalize(input.world-WATER_EYE);
   let detail = 1-smoothstep(10.0,46.0,t);
-  let n = normalize(mix(waveSurface(p).normal,vec3f(0,1,0),smoothstep(18.0,86.0,t)));
+  var n = normalize(mix(waveSurface(p).normal,vec3f(0,1,0),smoothstep(18.0,86.0,t)));
+  if(study.geometric==2u){
+    if(obstacle(p)){return displayColor(vec3f(.19,.145,.105)*(.8+.22*noise(p*8.)));}
+    let dx=vec2f(1./6.,0);
+    n=normalize(vec3f(rippleHeight(p-dx)-rippleHeight(p+dx),2./6.,rippleHeight(p-dx.yx)-rippleHeight(p+dx.yx)));
+  }
   let waveA = dot(p,vec2f(.48,1.03))+.82;
   let waveB = dot(p,vec2f(-1.12,.66))-1.6;
   let reflected = reflect(d,n);
@@ -266,7 +288,7 @@ struct WaterVertex {
     color = mix(color,sky(reflected,true),fresnel*.60);
     let stroke = abs(sin(waveA+sin(waveB)*.52));
     let foam = (1-smoothstep(.047,.12,stroke))*smoothstep(.23,.42,noise(p*.8));
-    color = mix(color,vec3f(.65,.89,.82),foam*.54*detail + smoothstep(.43,.74,sparkle)*.46);
+    color = mix(color,vec3f(.65,.89,.82),select(foam*.54*detail,smoothstep(.045,.12,input.world.y)*.7,study.geometric==2u) + smoothstep(.43,.74,sparkle)*.46);
   }
   color = mix(color,sky(d,stylized),smoothstep(35.0,114.0,t));
   return displayColor(color);

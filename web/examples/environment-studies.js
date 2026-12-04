@@ -1,3 +1,4 @@
+import { createRippleField } from './ripple-field.js'
 import { createGroveMesh } from './grove-mesh.js'
 import shader from './environment-studies.wgsl?raw'
 
@@ -16,7 +17,13 @@ export async function createEnvironmentStudy(canvas, scene) {
       fragment: { module, entryPoint: 'fragment', targets: [{ format }] },
     })
     let waterPipeline, indexBuffer, indexCount, depthTexture
+    let field, waveBuffer, lastStep
     if (scene === 1) {
+      field = createRippleField()
+      waveBuffer = device.createBuffer({
+        size: field.heights.byteLength,
+        usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
+      })
       waterPipeline = await device.createRenderPipelineAsync({
         layout: 'auto',
         vertex: { module, entryPoint: 'waterVertex' },
@@ -83,7 +90,10 @@ export async function createEnvironmentStudy(canvas, scene) {
       waterPipeline &&
       device.createBindGroup({
         layout: waterPipeline.getBindGroupLayout(0),
-        entries: [{ binding: 0, resource: { buffer: uniform } }],
+        entries: [
+          { binding: 0, resource: { buffer: uniform } },
+          { binding: 1, resource: { buffer: waveBuffer } },
+        ],
       })
     const plantGroup =
       plantPipeline &&
@@ -98,6 +108,15 @@ export async function createEnvironmentStudy(canvas, scene) {
     const switches = new Uint32Array(settings, 8, 4)
     switches[0] = scene
     return {
+      drop(u, v) {
+        const vertical = (1 - 2 * v) * 0.36
+        if (vertical >= 0.035) return
+        const scale = (0.88 * Math.hypot(1, 0.035)) / (0.035 - vertical)
+        field.drop(
+          (((1 - 2 * u) * 0.36 * canvas.width) / canvas.height) * scale,
+          -5 + (scale * (1 + 0.035 * vertical)) / Math.hypot(1, 0.035),
+        )
+      },
       draw(
         stylized,
         geometric = false,
@@ -125,6 +144,15 @@ export async function createEnvironmentStudy(canvas, scene) {
             usage: GPUTextureUsage.RENDER_ATTACHMENT,
           })
         }
+        if (geometric === 2) {
+          const now = performance.now()
+          lastStep = Math.max(lastStep ?? now, now - 100)
+          while (now - lastStep >= 1000 / 60) {
+            field.step()
+            lastStep += 1000 / 60
+          }
+          device.queue.writeBuffer(waveBuffer, 0, field.heights)
+        } else lastStep = undefined
         dimensions.set([width, height])
         plantFlags.set([Number(detailed), Number(low)])
         time[0] = seconds
