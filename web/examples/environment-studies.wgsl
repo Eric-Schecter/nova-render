@@ -12,6 +12,7 @@ struct Study {
   contactFoam: u32,
   waterOutput: u32,
   refraction: u32,
+  reflection: u32,
 }
 @group(0) @binding(0) var<uniform> study: Study;
 
@@ -262,12 +263,12 @@ fn masonry(point:vec3f)->vec3f {
   let stone=vec3f(.31,.245,.155)*(.82+.22*noise(point.xz*8.));
   return mix(vec3f(.065,.075,.065),stone,smoothstep(.014,.041,mortar));
 }
-fn refractedHit(origin:vec3f,ray:vec3f)->vec4f {
+fn projectedOpaqueHit(origin:vec3f,ray:vec3f,stepLength:f32)->vec4f {
   let forward=normalize(vec3f(0,-.035,1));
   let up=normalize(vec3f(0,1,.035));
   var low=0.;
   for(var i=1;i<=24;i++){
-    var high=f32(i)*.13;
+    var high=f32(i)*stepLength;
     let delta=origin+ray*high-WATER_EYE;
     let depth=dot(delta,forward);
     if(depth<=0. || abs(delta.x)>depth*WATER_FIELD*study.width/study.height ||
@@ -339,11 +340,24 @@ struct WaterVertex {
   let fresnel = .02 + .98*pow(1-clamp(dot(n,-d),0.0,1.0),5.0);
   let transmitted = mix(vec3f(.045,.31,.29),vec3f(.011,.12,.19),smoothstep(1.0,24.0,t));
   let sparkle = pow(max(dot(reflected,sunDirection()),0.0),310.0);
-  var color = mix(transmitted,sky(reflected,false),fresnel) + sparkle*vec3f(1.7,1.26,.68);
+  var reflectionColor = sky(reflected,stylized);
+  if(study.geometric==2u && study.reflection!=0u && reflected.y>0.){
+    let candidate=projectedOpaqueHit(input.world+n*.009,reflected,.24);
+    if(candidate.w>0.){
+      let viewRay=normalize(candidate.xyz-WATER_EYE);
+      let surface=WATER_EYE+viewRay*opaqueTravel(WATER_EYE,viewRay);
+      // Reject silhouettes where the march crossed a depth discontinuity.
+      let confidence=1.-smoothstep(.035,.14,distance(surface,candidate.xyz));
+      if(surface.y>0.){
+        reflectionColor=mix(reflectionColor,masonry(surface),confidence);
+      }
+    }
+  }
+  var color = mix(transmitted,reflectionColor,fresnel) + sparkle*vec3f(1.7,1.26,.68);
   if stylized {
     let band = smoothstep(.27,.32,n.z + .28) * .38 + smoothstep(.53,.57,n.z+.28)*.30;
     color = mix(vec3f(.019,.18,.29),vec3f(.075,.53,.54),band);
-    color = mix(color,sky(reflected,true),fresnel*.60);
+    color = mix(color,reflectionColor,fresnel*.60);
     let stroke = abs(sin(waveA+sin(waveB)*.52));
     let foam = (1-smoothstep(.047,.12,stroke))*smoothstep(.23,.42,noise(p*.8));
     color = mix(color,vec3f(.65,.89,.82),select(foam*.54*detail,smoothstep(.045,.12,input.world.y)*.7,study.geometric==2u) + smoothstep(.43,.74,sparkle)*.46);
@@ -354,7 +368,7 @@ struct WaterVertex {
     var hit=vec4f(input.world+travel*d,1.);
     let bent=refract(d,faceForward(n,d,n),1./1.333);
     if(study.refraction!=0u){
-      hit=refractedHit(input.world,bent);
+      hit=projectedOpaqueHit(input.world,bent,.13);
     }
     if(study.waterOutput==3u){
       return vec4f(fract(hit.x*.5),fract(hit.z*.5),.25,1)*hit.w;
