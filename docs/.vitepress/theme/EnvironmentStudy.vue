@@ -8,6 +8,7 @@ const props = defineProps({
 })
 const canvas = ref(null)
 const stylized = ref(false)
+const refraction = ref(true)
 const contactFoam = ref(true)
 const waterOutput = ref(0)
 const geometric = ref(0)
@@ -48,6 +49,7 @@ function draw() {
     seconds.value,
     contactFoam.value,
     waterOutput.value,
+    refraction.value,
   )
 }
 
@@ -189,9 +191,10 @@ onBeforeUnmount(() => {
     </div>
     <div v-if="scene === 1 && geometric === 2" class="controls">
       <label><input type="checkbox" v-model="contactFoam" :disabled="waterOutput !== 0" @change="draw" /> Contact foam</label>
+      <label><input type="checkbox" v-model="refraction" @change="draw" /> Water refraction</label>
       <label>Water output
         <select v-model.number="waterOutput" @change="draw">
-          <option :value="0">Final color</option><option :value="1">Depth gap (0–1.2 m)</option><option :value="2">Contact foam mask</option>
+          <option :value="0">Final color</option><option :value="1">Depth gap (0–1.2 m)</option><option :value="2">Contact foam mask</option><option :value="3">Underwater hit coordinates</option>
         </select>
       </label>
     </div>

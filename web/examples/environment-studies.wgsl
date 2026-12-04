@@ -11,6 +11,7 @@ struct Study {
   seconds: f32,
   contactFoam: u32,
   waterOutput: u32,
+  refraction: u32,
 }
 @group(0) @binding(0) var<uniform> study: Study;
 
@@ -239,7 +240,7 @@ fn rippleHeight(p:vec2f)->f32 {
 fn obstacle(p:vec2f)->bool {return waveCell(vec2i(floor((p+vec2f(16,5))*6.))) == -8.;}
 // Trace the opaque box and submerged bed of this procedural scene along the
 // camera ray. The gap is measured in view-space metres, before projection.
-fn opaqueDepthGap(world:vec3f, ray:vec3f)->f32 {
+fn opaqueTravel(world:vec3f, ray:vec3f)->f32 {
   let lo=vec3f(82./6.-16.,-.75,45./6.-5.);
   let hi=vec3f(107./6.-16.,.27,49./6.-5.);
   let safe=select(vec3f(-1.),vec3f(1.),ray>=vec3f(0))*max(abs(ray),vec3f(.00001));
@@ -249,9 +250,41 @@ fn opaqueDepthGap(world:vec3f, ray:vec3f)->f32 {
   let leave=max(a,b);
   let near=max(enter.x,max(enter.y,enter.z));
   let far=min(leave.x,min(leave.y,leave.z));
-  var travel=(-.75-world.y)/safe.y;
+  var travel=select(120.,(-.75-world.y)/safe.y,ray.y<-.00001);
   if(far>=max(near,0.)){travel=min(travel,max(near,0.));}
-  return max(0.,travel*dot(ray,normalize(vec3f(0,-.035,1))));
+  return clamp(travel,0.,120.);
+}
+fn masonry(point:vec3f)->vec3f {
+  // The same longitudinal joint runs across the bed, wall face and dry cap.
+  let uv=vec2f(point.x,(point.z+point.y)*1.4);
+  let seam=abs(fract(uv+.5)-.5);
+  let mortar=min(seam.x,seam.y);
+  let stone=vec3f(.31,.245,.155)*(.82+.22*noise(point.xz*8.));
+  return mix(vec3f(.065,.075,.065),stone,smoothstep(.014,.041,mortar));
+}
+fn refractedHit(origin:vec3f,ray:vec3f)->vec4f {
+  let forward=normalize(vec3f(0,-.035,1));
+  let up=normalize(vec3f(0,1,.035));
+  var low=0.;
+  for(var i=1;i<=24;i++){
+    var high=f32(i)*.13;
+    let delta=origin+ray*high-WATER_EYE;
+    let depth=dot(delta,forward);
+    if(depth<=0. || abs(delta.x)>depth*WATER_FIELD*study.width/study.height ||
+      abs(dot(delta,up))>depth*WATER_FIELD){break;}
+    // Evaluate this scene's opaque depth at the projected sample.
+    let eyeRay=normalize(delta);
+    if(length(delta)>=opaqueTravel(WATER_EYE,eyeRay)){
+      for(var j=0;j<5;j++){
+        let mid=(low+high)*.5;
+        let q=origin+ray*mid-WATER_EYE;
+        if(length(q)>=opaqueTravel(WATER_EYE,normalize(q))){high=mid;}else{low=mid;}
+      }
+      return vec4f(origin+high*ray,1);
+    }
+    low=high;
+  }
+  return vec4f(0);
 }
 fn shorelineMask(p:vec2f,gap:f32)->f32 {
   let crest=smoothstep(.002,.035,rippleHeight(p));
@@ -296,7 +329,7 @@ struct WaterVertex {
   var n = normalize(mix(waveSurface(p).normal,vec3f(0,1,0),smoothstep(18.0,86.0,t)));
   if(study.geometric==2u){
     if(obstacle(p)){if(study.waterOutput!=0u){return vec4f(0,0,0,1);}
-      return displayColor(vec3f(.19,.145,.105)*(.8+.22*noise(p*8.)));}
+      return displayColor(masonry(input.world));}
     let dx=vec2f(1./6.,0);
     n=normalize(vec3f(rippleHeight(p-dx)-rippleHeight(p+dx),2./6.,rippleHeight(p-dx.yx)-rippleHeight(p+dx.yx)));
   }
@@ -316,7 +349,26 @@ struct WaterVertex {
     color = mix(color,vec3f(.65,.89,.82),select(foam*.54*detail,smoothstep(.045,.12,input.world.y)*.7,study.geometric==2u) + smoothstep(.43,.74,sparkle)*.46);
   }
   if(study.geometric==2u){
-    let gap=opaqueDepthGap(input.world,d);
+    let travel=opaqueTravel(input.world,d);
+    let gap=travel*dot(d,normalize(vec3f(0,-.035,1)));
+    var hit=vec4f(input.world+travel*d,1.);
+    let bent=refract(d,faceForward(n,d,n),1./1.333);
+    if(study.refraction!=0u){
+      hit=refractedHit(input.world,bent);
+    }
+    if(study.waterOutput==3u){
+      return vec4f(fract(hit.x*.5),fract(hit.z*.5),.25,1)*hit.w;
+    }
+    // Off-screen rays can still sample the known procedural bed and breakwater.
+    if(hit.w==0.){hit=vec4f(input.world+bent*opaqueTravel(input.world,bent),1.);}
+    {
+      let path=distance(hit.xyz,input.world);
+      let transmission=exp(-path*vec3f(.62,.29,.19));
+      let bed=masonry(hit.xyz);
+      let weight=(1.-fresnel)*exp(-.04*t);
+      color=mix(color,bed*transmission+vec3f(.045,.26,.24)*(1.-transmission),
+        weight*select(.93,.75,stylized));
+    }
     let mask=shorelineMask(p,gap);
     if(study.waterOutput==1u){return vec4f(vec3f(clamp(gap/1.2,0.,1.)),1.);}
     if(study.waterOutput==2u){return vec4f(vec3f(mask),1.);}

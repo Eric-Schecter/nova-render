@@ -79,7 +79,7 @@ export async function createEnvironmentStudy(canvas, scene) {
       device.queue.writeBuffer(plantBuffer, 0, mesh)
     }
     const uniform = device.createBuffer({
-      size: 48,
+      size: 64,
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
     })
     const bindGroup = device.createBindGroup({
@@ -101,7 +101,7 @@ export async function createEnvironmentStudy(canvas, scene) {
         layout: plantPipeline.getBindGroupLayout(0),
         entries: [{ binding: 0, resource: { buffer: uniform } }],
       })
-    const settings = new ArrayBuffer(48)
+    const settings = new ArrayBuffer(64)
     const plantFlags = new Uint32Array(settings, 28, 2)
     const time = new Float32Array(settings, 36, 1)
     const dimensions = new Float32Array(settings, 0, 2)
@@ -127,6 +127,7 @@ export async function createEnvironmentStudy(canvas, scene) {
         seconds = 0,
         contactFoam = true,
         waterOutput = 0,
+        refraction = true,
       ) {
         const width = Math.min(1400, Math.round(canvas.clientWidth * window.devicePixelRatio))
         const height = Math.round((width * canvas.clientHeight) / canvas.clientWidth)
@@ -157,7 +158,7 @@ export async function createEnvironmentStudy(canvas, scene) {
         } else lastStep = undefined
         dimensions.set([width, height])
         plantFlags.set([Number(detailed), Number(low)])
-        new Uint32Array(settings, 40, 2).set([Number(contactFoam),waterOutput])
+        new Uint32Array(settings, 40, 3).set([Number(contactFoam),waterOutput,Number(refraction)])
         time[0] = seconds
         switches[1] = Number(stylized)
         switches[2] = Number(geometric)
