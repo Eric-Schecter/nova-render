@@ -8,6 +8,8 @@ const props = defineProps({
 })
 const canvas = ref(null)
 const stylized = ref(false)
+const contactFoam = ref(true)
+const waterOutput = ref(0)
 const geometric = ref(0)
 const scattering = ref(false)
 const elevation = ref(65)
@@ -44,6 +46,8 @@ function draw() {
     detailed.value,
     low.value,
     seconds.value,
+    contactFoam.value,
+    waterOutput.value,
   )
 }
 
@@ -182,6 +186,14 @@ onBeforeUnmount(() => {
         >Time
         <input type="range" min="0" max="6" step="0.01" v-model.number="seconds" @input="draw"
       /></label>
+    </div>
+    <div v-if="scene === 1 && geometric === 2" class="controls">
+      <label><input type="checkbox" v-model="contactFoam" :disabled="waterOutput !== 0" @change="draw" /> Contact foam</label>
+      <label>Water output
+        <select v-model.number="waterOutput" @change="draw">
+          <option :value="0">Final color</option><option :value="1">Depth gap (0–1.2 m)</option><option :value="2">Contact foam mask</option>
+        </select>
+      </label>
     </div>
     <p v-if="scene === 1 && geometric === 2">
       Click or tap the water near the breakwater to send a ripple toward it.

@@ -9,6 +9,8 @@ struct Study {
   detailed: u32,
   low: u32,
   seconds: f32,
+  contactFoam: u32,
+  waterOutput: u32,
 }
 @group(0) @binding(0) var<uniform> study: Study;
 
@@ -235,6 +237,28 @@ fn rippleHeight(p:vec2f)->f32 {
     mix(fluidHeight(waveCell(c+vec2i(0,1))),fluidHeight(waveCell(c+vec2i(1,1))),a.x),a.y);
 }
 fn obstacle(p:vec2f)->bool {return waveCell(vec2i(floor((p+vec2f(16,5))*6.))) == -8.;}
+// Trace the opaque box and submerged bed of this procedural scene along the
+// camera ray. The gap is measured in view-space metres, before projection.
+fn opaqueDepthGap(world:vec3f, ray:vec3f)->f32 {
+  let lo=vec3f(82./6.-16.,-.75,45./6.-5.);
+  let hi=vec3f(107./6.-16.,.27,49./6.-5.);
+  let safe=select(vec3f(-1.),vec3f(1.),ray>=vec3f(0))*max(abs(ray),vec3f(.00001));
+  let a=(lo-world)/safe;
+  let b=(hi-world)/safe;
+  let enter=min(a,b);
+  let leave=max(a,b);
+  let near=max(enter.x,max(enter.y,enter.z));
+  let far=min(leave.x,min(leave.y,leave.z));
+  var travel=(-.75-world.y)/safe.y;
+  if(far>=max(near,0.)){travel=min(travel,max(near,0.));}
+  return max(0.,travel*dot(ray,normalize(vec3f(0,-.035,1))));
+}
+fn shorelineMask(p:vec2f,gap:f32)->f32 {
+  let crest=smoothstep(.002,.035,rippleHeight(p));
+  let grain=noise(p*vec2f(9.,15.))*.65+noise(p*27.)*.35;
+  let reach=(.11+.96*crest)*(.55+.8*grain);
+  return (1.-smoothstep(.012,reach,gap))*smoothstep(.20,.64,grain+.18*crest);
+}
 struct WaterVertex {
   @builtin(position) clip: vec4f,
   @location(0) param: vec2f,
@@ -271,7 +295,8 @@ struct WaterVertex {
   let detail = 1-smoothstep(10.0,46.0,t);
   var n = normalize(mix(waveSurface(p).normal,vec3f(0,1,0),smoothstep(18.0,86.0,t)));
   if(study.geometric==2u){
-    if(obstacle(p)){return displayColor(vec3f(.19,.145,.105)*(.8+.22*noise(p*8.)));}
+    if(obstacle(p)){if(study.waterOutput!=0u){return vec4f(0,0,0,1);}
+      return displayColor(vec3f(.19,.145,.105)*(.8+.22*noise(p*8.)));}
     let dx=vec2f(1./6.,0);
     n=normalize(vec3f(rippleHeight(p-dx)-rippleHeight(p+dx),2./6.,rippleHeight(p-dx.yx)-rippleHeight(p+dx.yx)));
   }
@@ -289,6 +314,16 @@ struct WaterVertex {
     let stroke = abs(sin(waveA+sin(waveB)*.52));
     let foam = (1-smoothstep(.047,.12,stroke))*smoothstep(.23,.42,noise(p*.8));
     color = mix(color,vec3f(.65,.89,.82),select(foam*.54*detail,smoothstep(.045,.12,input.world.y)*.7,study.geometric==2u) + smoothstep(.43,.74,sparkle)*.46);
+  }
+  if(study.geometric==2u){
+    let gap=opaqueDepthGap(input.world,d);
+    let mask=shorelineMask(p,gap);
+    if(study.waterOutput==1u){return vec4f(vec3f(clamp(gap/1.2,0.,1.)),1.);}
+    if(study.waterOutput==2u){return vec4f(vec3f(mask),1.);}
+    if(study.contactFoam!=0u){
+      color=mix(color,select(vec3f(.76,.86,.83),vec3f(.82,.98,.90),stylized),
+        select(mask*.90,smoothstep(.12,.70,mask)*.91,stylized));
+    }
   }
   color = mix(color,sky(d,stylized),smoothstep(35.0,114.0,t));
   return displayColor(color);

@@ -125,6 +125,8 @@ export async function createEnvironmentStudy(canvas, scene) {
         detailed = false,
         low = false,
         seconds = 0,
+        contactFoam = true,
+        waterOutput = 0,
       ) {
         const width = Math.min(1400, Math.round(canvas.clientWidth * window.devicePixelRatio))
         const height = Math.round((width * canvas.clientHeight) / canvas.clientWidth)
@@ -155,6 +157,7 @@ export async function createEnvironmentStudy(canvas, scene) {
         } else lastStep = undefined
         dimensions.set([width, height])
         plantFlags.set([Number(detailed), Number(low)])
+        new Uint32Array(settings, 40, 2).set([Number(contactFoam),waterOutput])
         time[0] = seconds
         switches[1] = Number(stylized)
         switches[2] = Number(geometric)
