@@ -241,9 +241,11 @@ fn rippleHeight(p:vec2f)->f32 {
 fn obstacle(p:vec2f)->bool {return waveCell(vec2i(floor((p+vec2f(16,5))*6.))) == -8.;}
 // Trace the opaque box and submerged bed of this procedural scene along the
 // camera ray. The gap is measured in view-space metres, before projection.
+const BREAKWATER_MIN = vec3f(82./6.-16.,-.75,45./6.-5.);
+const BREAKWATER_MAX = vec3f(107./6.-16.,.27,49./6.-5.);
 fn opaqueTravel(world:vec3f, ray:vec3f)->f32 {
-  let lo=vec3f(82./6.-16.,-.75,45./6.-5.);
-  let hi=vec3f(107./6.-16.,.27,49./6.-5.);
+  let lo=BREAKWATER_MIN;
+  let hi=BREAKWATER_MAX;
   let safe=select(vec3f(-1.),vec3f(1.),ray>=vec3f(0))*max(abs(ray),vec3f(.00001));
   let a=(lo-world)/safe;
   let b=(hi-world)/safe;
@@ -364,11 +366,30 @@ struct WaterVertex {
   if(study.geometric==2u && study.reflection!=0u){
     // Integrate silhouette coverage across this pixel in both screen directions.
     let origin=input.world+n*.009;
-    reflectionColor=vec3f(0);
-    for(var k=0u;k<4u;k++){
-      let offset=vec2f(f32(k & 1u),f32(k >> 1u))*.5-.25;
-      let r=normalize(reflected+offset.x*rayDx+offset.y*rayDy);
-      reflectionColor+=.25*waterReflection(origin+offset.x*posDx+offset.y*posDy,r,sky(reflected,stylized));
+    // Bound the reflected pixel footprint at both faces of the breakwater.
+    // Only footprints crossing the box silhouette need four visibility tests.
+    let frontZ=BREAKWATER_MIN.z;
+    let backZ=BREAKWATER_MAX.z;
+    let invZ=1./max(reflected.z,.001);
+    let frontT=clamp((frontZ-origin.z)*invZ,0.,5.76);
+    let backT=clamp((backZ-origin.z)*invZ,0.,5.76);
+    let front=(origin+frontT*reflected).xy;
+    let back=(origin+backT*reflected).xy;
+    let radius3=.5*(abs(posDx)+abs(posDy)+max(frontT,backT)*(abs(rayDx)+abs(rayDy)));
+    let radius=radius3.xy+abs(reflected.xy)*invZ*radius3.z+vec2f(.015);
+    let lo=vec2f(BREAKWATER_MIN.x,0.);
+    let hi=BREAKWATER_MAX.xy;
+    let overlaps=all(max(front,back)+radius>=lo) && all(min(front,back)-radius<=hi);
+    let interior=all(front-radius>lo) && all(front+radius<hi);
+    if(overlaps && !interior){
+      reflectionColor=vec3f(0);
+      for(var k=0u;k<4u;k++){
+        let offset=vec2f(f32(k & 1u),f32(k >> 1u))*.5-.25;
+        let r=normalize(reflected+offset.x*rayDx+offset.y*rayDy);
+        reflectionColor+=.25*waterReflection(origin+offset.x*posDx+offset.y*posDy,r,sky(reflected,stylized));
+      }
+    }else{
+      reflectionColor=waterReflection(origin,reflected,reflectionColor);
     }
   }
   var color = mix(transmitted,reflectionColor,fresnel) + sparkle*vec3f(1.7,1.26,.68);
