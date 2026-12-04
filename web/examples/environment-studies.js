@@ -130,7 +130,8 @@ export async function createEnvironmentStudy(canvas, scene) {
         refraction = true,
         reflection = true,
       ) {
-        const width = Math.min(1400, Math.round(canvas.clientWidth * window.devicePixelRatio))
+        const widthLimit = scene === 1 && geometric === 2 ? 1920 : 1400
+        const width = Math.min(widthLimit, Math.round(canvas.clientWidth * window.devicePixelRatio))
         const height = Math.round((width * canvas.clientHeight) / canvas.clientWidth)
         if (!width || !height) return
         if (canvas.width !== width || canvas.height !== height) {

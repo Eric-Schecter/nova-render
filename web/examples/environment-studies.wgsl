@@ -291,8 +291,8 @@ fn projectedOpaqueHit(origin:vec3f,ray:vec3f,stepLength:f32,stepCount:i32)->vec4
 }
 // Test one footprint sample against the visible opaque surface. The thickness
 // check rejects false hits at silhouettes; misses retain the sky contribution.
-fn waterReflection(origin:vec3f,ray:vec3f,background:vec3f)->vec3f {
-  if(ray.y<=0.){return background;}
+fn waterReflection(origin:vec3f,ray:vec3f,background:vec3f)->vec4f {
+  if(ray.y<=0.){return vec4f(background,0.);}
   let candidate=projectedOpaqueHit(origin,ray,.12,48);
   if(candidate.w>0.){
     let viewRay=normalize(candidate.xyz-WATER_EYE);
@@ -300,10 +300,10 @@ fn waterReflection(origin:vec3f,ray:vec3f,background:vec3f)->vec3f {
     // Reject silhouettes where the march crossed a depth discontinuity.
     let confidence=1.-smoothstep(.035,.14,distance(surface,candidate.xyz));
     if(surface.y>0.){
-      return mix(background,masonry(surface),confidence);
+      return vec4f(mix(background,masonry(surface),confidence),confidence*(1.+distance(origin,surface)));
     }
   }
-  return background;
+  return vec4f(background,0.);
 }
 fn shorelineMask(p:vec2f,gap:f32)->f32 {
   let crest=smoothstep(.002,.035,rippleHeight(p));
@@ -360,37 +360,27 @@ struct WaterVertex {
   let rayDy=dpdy(reflected);
   let posDx=dpdx(input.world);
   let posDy=dpdy(input.world);
-    if(study.geometric==2u && obstacle(p)){if(study.waterOutput!=0u){return vec4f(0,0,0,1);}
-      return displayColor(masonry(input.world));}
   var reflectionColor = sky(reflected,stylized);
   if(study.geometric==2u && study.reflection!=0u){
     // Integrate silhouette coverage across this pixel in both screen directions.
     let origin=input.world+n*.009;
-    // Bound the reflected pixel footprint at both faces of the breakwater.
-    // Only footprints crossing the box silhouette need four visibility tests.
-    let frontZ=BREAKWATER_MIN.z;
-    let backZ=BREAKWATER_MAX.z;
-    let invZ=1./max(reflected.z,.001);
-    let frontT=clamp((frontZ-origin.z)*invZ,0.,5.76);
-    let backT=clamp((backZ-origin.z)*invZ,0.,5.76);
-    let front=(origin+frontT*reflected).xy;
-    let back=(origin+backT*reflected).xy;
-    let radius3=.5*(abs(posDx)+abs(posDy)+max(frontT,backT)*(abs(rayDx)+abs(rayDy)));
-    let radius=radius3.xy+abs(reflected.xy)*invZ*radius3.z+vec2f(.015);
-    let lo=vec2f(BREAKWATER_MIN.x,0.);
-    let hi=BREAKWATER_MAX.xy;
-    let overlaps=all(max(front,back)+radius>=lo) && all(min(front,back)-radius<=hi);
-    let interior=all(front-radius>lo) && all(front+radius<hi);
-    if(overlaps && !interior){
+    // Neighbouring center rays reveal changes in coverage or hit distance.
+    let center=waterReflection(origin,reflected,reflectionColor);
+    let dx=abs(dpdxFine(center.w));
+    let dy=abs(dpdyFine(center.w));
+    reflectionColor=center.rgb;
+    if(max(dx,dy)>.035){
       reflectionColor=vec3f(0);
       for(var k=0u;k<4u;k++){
         let offset=vec2f(f32(k & 1u),f32(k >> 1u))*.5-.25;
         let r=normalize(reflected+offset.x*rayDx+offset.y*rayDy);
-        reflectionColor+=.25*waterReflection(origin+offset.x*posDx+offset.y*posDy,r,sky(reflected,stylized));
+        reflectionColor+=.25*waterReflection(origin+offset.x*posDx+offset.y*posDy,r,sky(reflected,stylized)).rgb;
       }
-    }else{
-      reflectionColor=waterReflection(origin,reflected,reflectionColor);
     }
+  }
+  if(study.geometric==2u && obstacle(p)){
+    if(study.waterOutput!=0u){return vec4f(0,0,0,1);}
+    return displayColor(masonry(input.world));
   }
   var color = mix(transmitted,reflectionColor,fresnel) + sparkle*vec3f(1.7,1.26,.68);
   if stylized {
