@@ -263,11 +263,11 @@ fn masonry(point:vec3f)->vec3f {
   let stone=vec3f(.31,.245,.155)*(.82+.22*noise(point.xz*8.));
   return mix(vec3f(.065,.075,.065),stone,smoothstep(.014,.041,mortar));
 }
-fn projectedOpaqueHit(origin:vec3f,ray:vec3f,stepLength:f32)->vec4f {
+fn projectedOpaqueHit(origin:vec3f,ray:vec3f,stepLength:f32,stepCount:i32)->vec4f {
   let forward=normalize(vec3f(0,-.035,1));
   let up=normalize(vec3f(0,1,.035));
   var low=0.;
-  for(var i=1;i<=24;i++){
+  for(var i=1;i<=stepCount;i++){
     var high=f32(i)*stepLength;
     let delta=origin+ray*high-WATER_EYE;
     let depth=dot(delta,forward);
@@ -286,6 +286,22 @@ fn projectedOpaqueHit(origin:vec3f,ray:vec3f,stepLength:f32)->vec4f {
     low=high;
   }
   return vec4f(0);
+}
+// Test one footprint sample against the visible opaque surface. The thickness
+// check rejects false hits at silhouettes; misses retain the sky contribution.
+fn waterReflection(origin:vec3f,ray:vec3f,background:vec3f)->vec3f {
+  if(ray.y<=0.){return background;}
+  let candidate=projectedOpaqueHit(origin,ray,.12,48);
+  if(candidate.w>0.){
+    let viewRay=normalize(candidate.xyz-WATER_EYE);
+    let surface=WATER_EYE+viewRay*opaqueTravel(WATER_EYE,viewRay);
+    // Reject silhouettes where the march crossed a depth discontinuity.
+    let confidence=1.-smoothstep(.035,.14,distance(surface,candidate.xyz));
+    if(surface.y>0.){
+      return mix(background,masonry(surface),confidence);
+    }
+  }
+  return background;
 }
 fn shorelineMask(p:vec2f,gap:f32)->f32 {
   let crest=smoothstep(.002,.035,rippleHeight(p));
@@ -329,8 +345,6 @@ struct WaterVertex {
   let detail = 1-smoothstep(10.0,46.0,t);
   var n = normalize(mix(waveSurface(p).normal,vec3f(0,1,0),smoothstep(18.0,86.0,t)));
   if(study.geometric==2u){
-    if(obstacle(p)){if(study.waterOutput!=0u){return vec4f(0,0,0,1);}
-      return displayColor(masonry(input.world));}
     let dx=vec2f(1./6.,0);
     n=normalize(vec3f(rippleHeight(p-dx)-rippleHeight(p+dx),2./6.,rippleHeight(p-dx.yx)-rippleHeight(p+dx.yx)));
   }
@@ -340,17 +354,21 @@ struct WaterVertex {
   let fresnel = .02 + .98*pow(1-clamp(dot(n,-d),0.0,1.0),5.0);
   let transmitted = mix(vec3f(.045,.31,.29),vec3f(.011,.12,.19),smoothstep(1.0,24.0,t));
   let sparkle = pow(max(dot(reflected,sunDirection()),0.0),310.0);
+  let rayDx=dpdx(reflected);
+  let rayDy=dpdy(reflected);
+  let posDx=dpdx(input.world);
+  let posDy=dpdy(input.world);
+    if(study.geometric==2u && obstacle(p)){if(study.waterOutput!=0u){return vec4f(0,0,0,1);}
+      return displayColor(masonry(input.world));}
   var reflectionColor = sky(reflected,stylized);
-  if(study.geometric==2u && study.reflection!=0u && reflected.y>0.){
-    let candidate=projectedOpaqueHit(input.world+n*.009,reflected,.24);
-    if(candidate.w>0.){
-      let viewRay=normalize(candidate.xyz-WATER_EYE);
-      let surface=WATER_EYE+viewRay*opaqueTravel(WATER_EYE,viewRay);
-      // Reject silhouettes where the march crossed a depth discontinuity.
-      let confidence=1.-smoothstep(.035,.14,distance(surface,candidate.xyz));
-      if(surface.y>0.){
-        reflectionColor=mix(reflectionColor,masonry(surface),confidence);
-      }
+  if(study.geometric==2u && study.reflection!=0u){
+    // Integrate silhouette coverage across this pixel in both screen directions.
+    let origin=input.world+n*.009;
+    reflectionColor=vec3f(0);
+    for(var k=0u;k<4u;k++){
+      let offset=vec2f(f32(k & 1u),f32(k >> 1u))*.5-.25;
+      let r=normalize(reflected+offset.x*rayDx+offset.y*rayDy);
+      reflectionColor+=.25*waterReflection(origin+offset.x*posDx+offset.y*posDy,r,sky(reflected,stylized));
     }
   }
   var color = mix(transmitted,reflectionColor,fresnel) + sparkle*vec3f(1.7,1.26,.68);
@@ -368,7 +386,7 @@ struct WaterVertex {
     var hit=vec4f(input.world+travel*d,1.);
     let bent=refract(d,faceForward(n,d,n),1./1.333);
     if(study.refraction!=0u){
-      hit=projectedOpaqueHit(input.world,bent,.13);
+      hit=projectedOpaqueHit(input.world,bent,.13,24);
     }
     if(study.waterOutput==3u){
       return vec4f(fract(hit.x*.5),fract(hit.z*.5),.25,1)*hit.w;
