@@ -532,7 +532,8 @@ class Renderer {
       const next = this.#sceneData.fork()
       const data = await next.updateGeometry(assetId, snapshot,
         (first, packed) => this.#model.uploadGeometryPose(first, packed))
-      this.#model.setInstances(data.instances, data.draws, data.shadowRecords)
+      if (data) this.#model.setInstances(data.instances, data.draws, data.shadowRecords)
+      else this.#model.invalidateGeometryProbes()
       this.#model.setRaySource(() => next.rayModel())
       this.#sceneData = next
       this.#resetAA()
