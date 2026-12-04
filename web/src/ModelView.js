@@ -1061,6 +1061,10 @@ export async function createModelView(device, context, url, shaderURL, suppliedD
         if (disposed) throw Error('Model has been disposed')
         device.queue.writeBuffer(vertices, first * Float32Array.BYTES_PER_ELEMENT, pose)
       },
+      invalidateGeometryProbes() {
+        probeBounds = undefined
+        probes?.invalidate()
+      },
       setInstances(bytes, draws, shadowRecords) {
         if (disposed) throw Error('Model has been disposed')
         probeBounds = undefined

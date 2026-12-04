@@ -169,7 +169,8 @@ export class SceneData {
     upload(first, packed)
     this.model.vertices.set(packed, first)
     this.raySource = null
-    return this.shadowInstances()
+    // Non-casting procedural poses leave instance transforms and shadow BVHs intact.
+    return old.shadowNodes || this.players.size ? this.shadowInstances() : null
   }
   async build(assets, input) {
     if (!Array.isArray(assets) || !Array.isArray(input))
