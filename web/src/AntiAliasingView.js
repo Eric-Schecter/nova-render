@@ -263,6 +263,9 @@ export async function createAntiAliasingView({
     if (!borrowedDevice) device.destroy()
     throw error
   }
+  // Queries cover render passes in this graph. Queue wait is measured on the
+  // host and overlaps GPU execution. Readback happens after the existing fence.
+  let timingQueries, timingResolve, timingRead, lastTiming = null
   async function loadSmaaTables() {
     for (const [i, name, w, h] of [
       [AREA, 'area', 160, 560],
@@ -948,6 +951,13 @@ export async function createAntiAliasingView({
     check()
     const encoder = device.createCommandEncoder()
     device.pushErrorScope('validation')
+    const timed = device.features.has('timestamp-query') && (passes.length + 1) * 2 <= 256
+    if (timed && !timingQueries) {
+      timingQueries = device.createQuerySet({ type: 'timestamp', count: 256 })
+      timingResolve = device.createBuffer({ size: 2048, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC })
+      timingRead = device.createBuffer({ size: 2048, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ })
+    }
+    const stages = []
     for (const i of [HA, HB, PM, DUMMY])
       if (textures[i] && (frames === 0 || i === DUMMY)) {
         const p = encoder.beginRenderPass({
@@ -1029,7 +1039,14 @@ export async function createAntiAliasingView({
           storeOp: p.ms ? 'discard' : 'store',
         }),
       )
+      const query = stages.length * 2
+      if (timed) stages.push(present ? 'present' : ({
+        [-7]: 'shadow visibility', [-6]: 'transparent accumulation', [-5]: 'deferred lighting',
+        [-4]: 'G-buffer', [-11]: 'coarse shadow', [-1]: 'opaque geometry',
+        1: 'copy', 2: 'FXAA', 8: 'display resolve', 29: 'transparency composite',
+      })[p.program] ?? 'pass ' + p.program)
       const pass = encoder.beginRenderPass({
+        timestampWrites: timed ? { querySet: timingQueries, beginningOfPassWriteIndex: query, endOfPassWriteIndex: query + 1 } : undefined,
         colorAttachments,
         ...(scene
           ? {
@@ -1100,10 +1117,28 @@ export async function createAntiAliasingView({
     // Display the encoded final output with a neutral copy pipeline? Display shader takes linear input,
     // so repeat its resolve directly to the canvas, rather than gamma-encoding AAOutput twice.
     render(passes.at(-1), passes.length, true)
+    if (timed) {
+      encoder.resolveQuerySet(timingQueries, 0, stages.length * 2, timingResolve, 0)
+      encoder.copyBufferToBuffer(timingResolve, 0, timingRead, 0, stages.length * 16)
+    }
     device.queue.submit([encoder.finish()])
+    const waitStart = timed ? performance.now() : 0
     await device.queue.onSubmittedWorkDone()
+    const queueWaitMs = timed ? performance.now() - waitStart : 0
     const error = await device.popErrorScope()
     if (error) throw Error(error.message)
+    lastTiming = null
+    if (timed) {
+      await timingRead.mapAsync(GPUMapMode.READ)
+      try {
+        const ticks = new BigUint64Array(timingRead.getMappedRange())
+        lastTiming = { queueWaitMs, gpuSpanMs: Number(ticks[stages.length * 2 - 1] - ticks[0]) / 1e6, stages: stages.map((name, i) => ({
+          name, gpuMs: Number(ticks[2*i+1] - ticks[2*i]) / 1e6,
+        })) }
+      } finally {
+        timingRead.unmap()
+      }
+    }
     if (probeScene)
       for (const index of capturing) {
         probeCaptured[index] = captureRevision[index]
@@ -1117,6 +1152,7 @@ export async function createAntiAliasingView({
     return 'rendered'
   }
   return {
+    getPassTiming: () => structuredClone(lastTiming),
     getReflectionProbe: () => copyProbe(probe),
     setReflectionProbe(value) {
       const next = copyProbe({ ...probe, ...value }),
@@ -1290,6 +1326,9 @@ export async function createAntiAliasingView({
     dispose() {
       if (disposed) return
       disposed = true
+      timingQueries?.destroy()
+      timingResolve?.destroy()
+      timingRead?.destroy()
       if (!borrowedContext) context.unconfigure()
       uniform.destroy()
       textures.forEach((t) => t?.destroy())

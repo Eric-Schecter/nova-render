@@ -451,6 +451,9 @@ export class SceneData {
           index++
         }
       draws.push({
+        // Transmission can vary per vertex in imported assets. Keep such meshes
+        // on both paths; only skip OIT when every fragment would be discarded.
+        needsOIT: !!m.data.hasTransmission || m.data.materials.some(material => material.alphaMode === 'BLEND'),
         firstVertex: m.first,
         vertexCount: m.count,
         firstInstance: first,

@@ -36,7 +36,7 @@ import { validateCamera, emptyModelData } from './ModelData.js'
 // Bind the same orbit interaction to an application-owned viewport or view group.
 export { attachOrbitControls }
 // Browser adapter. Native C++ backends and the web adapter share concepts, not binaries.
-export async function createRenderer({ canvas, shaderDirectory = '/generated/' }) {
+export async function createRenderer({ canvas, shaderDirectory = '/generated/', gpuTiming = false }) {
   if (!navigator.gpu)
     throw Error('WebGPU is unavailable. Use a supported browser over HTTPS or localhost.')
   const adapter = await navigator.gpu.requestAdapter()
@@ -47,7 +47,7 @@ export async function createRenderer({ canvas, shaderDirectory = '/generated/' }
   // Point and line raster expansion can exceed the default WebGPU storage limit.
   for (const limit of ['maxBufferSize', 'maxStorageBufferBindingSize'])
     requiredLimits[limit] = Math.min(adapter.limits[limit], 512 * 1024 * 1024)
-  const device = await adapter.requestDevice({ requiredLimits })
+  const device = await adapter.requestDevice({ requiredLimits, requiredFeatures: gpuTiming && adapter.features.has('timestamp-query') ? ['timestamp-query'] : [] })
   const context = canvas.getContext('webgpu')
   if (!context) {
     device.destroy()
@@ -144,6 +144,9 @@ class Renderer {
     this.#rasterSettings = next
     this.#resetAA()
     this.#parameterPanel?.refresh()
+  }
+  getRasterPassTiming() {
+    return this.#aaView?.getPassTiming() ?? null
   }
   getMaterialCapabilities() {
     this.#check()
