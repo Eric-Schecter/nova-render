@@ -711,7 +711,12 @@ export class SceneData {
     this.meshes = new Map(this.meshes)
     this.meshes.set(id, { ...m, data })
     this.model = null
-    return this.build(this.assetsSnapshot, this.inputSnapshot)
+    // The snapshot clones procedural geometry. Reuse each resident geometry key
+    // so rebuilding the packed model retains the edited material data.
+    const assets = this.assetsSnapshot.map(asset => asset.geometry
+      ? { ...asset, geometry: this.meshes.get(asset.id)?.geometry ?? asset.geometry }
+      : asset)
+    return this.build(assets, this.inputSnapshot)
   }
   fork() {
     return Object.assign(new SceneData(), this)
