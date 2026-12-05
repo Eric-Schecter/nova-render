@@ -112,3 +112,13 @@ For runtime changes, edit the selected slot with `getMaterials(assetId)` and
 `setMaterial(slot, material, assetId)`. Coverage is disabled by default.
 The raster weighted-transparency pass uses the deformed surface normal and
 the active perspective or orthographic view direction.
+
+### Raster pass timing
+
+Pass `gpuTiming: true` to `createRenderer` and read `renderer.getRasterPassTiming()`
+after awaiting a frame. It returns the most recent AA/post-processing render graph
+sample, or `null` before a sample exists or if timestamp queries are unavailable.
+`stages` lists render-pass GPU intervals in milliseconds. Intervals may overlap
+on tile GPUs. `gpuSpanMs` spans the first through last timed pass. Sparse compute
+dispatches have no separate stage entry. `queueWaitMs` measures host wait at the
+completion fence and overlaps GPU work. Profiling is off by default.

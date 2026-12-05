@@ -903,6 +903,7 @@ export async function createModelView(device, context, url, shaderURL, suppliedD
           )
           if (sceneDraws !== null) {
             for (const draw of sceneDraws) {
+              if (oit && draw.needsOIT === false) continue
               if (outlineGroup) {
                 for (let i = draw.firstInstance; i < draw.firstInstance + draw.instanceCount; ++i)
                   if (outlineMarks.get(i) === outlineGroup) pass.draw(draw.vertexCount, 1, draw.firstVertex, i)
