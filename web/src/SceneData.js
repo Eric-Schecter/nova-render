@@ -202,11 +202,13 @@ export class SceneData {
       if (typeof overrides !== 'object' || Array.isArray(overrides))
         throw Error('Invalid scene material lighting')
       lighting.set(a.id, Object.entries(overrides).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([name, value]) => {
-        if (!name || !value || typeof value !== 'object' || !Object.hasOwn(value, 'lighting') ||
-            Object.keys(value).some((key) => key !== 'lighting' && key !== 'toon'))
+        if (!name || !value || typeof value !== 'object' || (!Object.hasOwn(value, 'lighting') && !Object.hasOwn(value, 'viewAngleOpacity')) ||
+            Object.keys(value).some((key) => key !== 'lighting' && key !== 'toon' && key !== 'viewAngleOpacity'))
           throw Error('Invalid scene material lighting override')
-        const { lighting, toon } = validateMaterial(value)
-        return [name, { lighting, toon }]
+        const { lighting, toon, viewAngleOpacity } = validateMaterial(value)
+        const override = Object.hasOwn(value, 'lighting') ? { lighting, toon } : {}
+        if (Object.hasOwn(value, 'viewAngleOpacity')) override.viewAngleOpacity = viewAngleOpacity
+        return [name, override]
       }))
       paths.set(a.id, a.url)
       geometries.set(a.id, a.geometry)

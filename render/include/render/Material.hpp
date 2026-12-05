@@ -42,6 +42,11 @@ namespace render
         const char* transparency = "weighted-blended-oit";
     };
     // glTF metallic/roughness material. Color factors are linear; image bytes are RGBA8.
+    struct ViewAngleOpacity
+    {
+        bool enabled = false;
+        float frontalPathScale = .75f, angleExponent = .78f, minFacingTerm = .18f, maxOpacity = .975f;
+    };
     struct Material
     {
         std::string          name;
@@ -84,6 +89,7 @@ namespace render
         float thicknessFactor = 0, inverseAttenuationDistance = 0;
         std::array<float, 3> attenuationColor{1, 1, 1};
         MaterialLighting lighting = MaterialLighting::PBR;
+        ViewAngleOpacity viewAngleOpacity;
         std::optional<ToonLighting> toon; // Empty uses the selected lighting preset.
         bool                    triplanar = false; // World-space projection of normal and metallic-roughness maps.
     };

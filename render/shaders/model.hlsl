@@ -1476,6 +1476,19 @@ OITOutput OITPSMain(VertexOut input, bool face : SV_IsFrontFace)
         if ((uint(s.alphaInfo) & 3) != 2)
             s.opacity = 1;
     }
+    if ((uint(s.alphaInfo) & 3) == 2)
+    {
+        InstanceData settings = toonSettings(s.toonIndex);
+        float4 curve = float4(settings.normalMatrix._m00, settings.normalMatrix._m10,
+                              settings.normalMatrix._m20, settings.normalMatrix._m30);
+        if (curve.x > 0 && s.opacity > 0)
+        {
+            float3 view = cameraUp.w < 0 ? -cameraForward.xyz : normalize(eyeExposure.xyz - s.position);
+            float facing = saturate(abs(dot(normalize(input.normal), view)));
+            float path = curve.x / max(curve.z, pow(facing, curve.y));
+            s.opacity = min(curve.w, 1 - pow(1 - saturate(s.opacity), path));
+        }
+    }
     o.accumulation = float4(color * s.opacity * weight, s.opacity * weight);
     o.revealage    = s.opacity.xxxx;
     return o;

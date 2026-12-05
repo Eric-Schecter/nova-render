@@ -93,3 +93,22 @@ Instances with the same asset ID share geometry. Keep geometry objects
 immutable and pass a new object when you replace a mesh. A geometry object
 can include `materials` and zero-based `triangleMaterials` for a non-indexed
 triangle list.
+
+### View-dependent coverage
+
+Enable the curve on a named BLEND material when creating a scene.
+
+```js
+asset.materialLighting = {
+  ...asset.materialLighting,
+  'Smoke nylon': { viewAngleOpacity: {
+    enabled: true, frontalPathScale: 0.75, angleExponent: 0.78,
+    minFacingTerm: 0.18, maxOpacity: 0.975,
+  } },
+}
+```
+
+For runtime changes, edit the selected slot with `getMaterials(assetId)` and
+`setMaterial(slot, material, assetId)`. Coverage is disabled by default.
+The raster weighted-transparency pass uses the deformed surface normal and
+the active perspective or orthographic view direction.
