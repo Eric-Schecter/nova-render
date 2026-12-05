@@ -507,7 +507,7 @@ namespace render::detail
                 }
             rasterInstances[rasterGlobals].uv[1] = float(count);
             if (model && std::any_of(model->materials.begin(), model->materials.end(), [](const auto& m) {
-                    return m.lighting != MaterialLighting::PBR;
+                    return m.lighting != MaterialLighting::PBR || m.viewAngleOpacity.enabled;
                 }))
             {
                 rasterInstances[rasterGlobals].material[3] = float(model->materials.size());
@@ -516,6 +516,14 @@ namespace render::detail
                     InstanceData record{};
                     const auto t = material.toon.value_or(material.lighting == MaterialLighting::ToonSkin
                                                          ? ToonLighting::Skin() : ToonLighting{});
+                    if (material.viewAngleOpacity.enabled)
+                    {
+                        const auto& v = material.viewAngleOpacity;
+                        record.normal[0] = v.frontalPathScale;
+                        record.normal[1] = v.angleExponent;
+                        record.normal[2] = v.minFacingTerm;
+                        record.normal[3] = v.maxOpacity;
+                    }
                     std::copy(t.keyDirection.begin(), t.keyDirection.end(), record.baseColor);
                     record.baseColor[3] = material.lighting == MaterialLighting::PBR ? 0.f : t.toonMix;
                     record.material[0] = t.bandStart;

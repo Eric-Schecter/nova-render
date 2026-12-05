@@ -103,6 +103,12 @@ namespace render::detail
         };
         if (unsigned(m.lighting) > unsigned(MaterialLighting::ToonSurface))
             throw std::invalid_argument("Invalid material lighting model");
+        const auto& v = m.viewAngleOpacity;
+        if (!(std::isfinite(v.frontalPathScale) && v.frontalPathScale > 0 &&
+              std::isfinite(v.angleExponent) && v.angleExponent > 0 && v.minFacingTerm > 0))
+            throw std::invalid_argument("Invalid view-angle opacity");
+        range(v.minFacingTerm, 1);
+        range(v.maxOpacity, 1);
         if (m.toon)
         {
             const auto& t = *m.toon;

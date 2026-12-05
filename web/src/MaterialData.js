@@ -63,13 +63,27 @@ function validateToon(lighting, value) {
   return t
 }
 
+function validateViewAngleOpacity(value = {}) {
+  const { enabled = false, frontalPathScale = .75, angleExponent = .78,
+    minFacingTerm = .18, maxOpacity = .975 } = value
+  if (typeof enabled !== 'boolean' ||
+      ![frontalPathScale, angleExponent, minFacingTerm, maxOpacity].every(x => Number.isFinite(Math.fround(x))) ||
+      frontalPathScale <= 0 || angleExponent <= 0 || minFacingTerm <= 0 || minFacingTerm > 1 ||
+      maxOpacity < 0 || maxOpacity > 1) throw Error('Invalid view-angle opacity')
+  return { enabled, frontalPathScale, angleExponent, minFacingTerm, maxOpacity }
+}
+
 export function packToonRecords(materials = []) {
-  if (!materials.some((m) => m.lighting && m.lighting !== 'PBR')) return new Float32Array(0)
+  if (!materials.some((m) => (m.lighting && m.lighting !== 'PBR') || m.viewAngleOpacity?.enabled)) return new Float32Array(0)
   const records = new Float32Array(materials.length * 48)
   materials.forEach((m, i) => {
     const mode = lightingModels.indexOf(m.lighting ?? 'PBR')
     const t = m.toon ?? toonPreset(m.lighting)
     const offset = i * 48
+    if (m.viewAngleOpacity?.enabled) {
+      const v = validateViewAngleOpacity(m.viewAngleOpacity)
+      records.set([v.frontalPathScale, v.angleExponent, v.minFacingTerm, v.maxOpacity], offset + 16)
+    }
     records.set(t.rimColor, offset)
     records.set([...t.keyDirection, mode > 0 ? t.toonMix : 0], offset + 32)
     records.set([t.bandStart, t.bandEnd, t.skinSSS, t.rimStrength], offset + 36)
@@ -83,6 +97,7 @@ export function validateMaterial(m) {
   if (!m || typeof m !== 'object') throw Error('Invalid material')
   const out = {
     name: m.name ?? '',
+    viewAngleOpacity: validateViewAngleOpacity(m.viewAngleOpacity),
     lighting: m.lighting ?? 'PBR',
     toon: validateToon(m.lighting ?? 'PBR', m.toon),
     alphaMode: m.alphaMode ?? 'OPAQUE',
