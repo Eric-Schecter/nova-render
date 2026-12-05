@@ -153,6 +153,7 @@ export async function createAntiAliasingView({
     postState = { frames: 0, last: 0 },
     sceneIntensity = 1
   let shadowSettings = defaultShadowSettings()
+  let previousFrameDone = Promise.resolve()
   let tail = Promise.resolve(),
     lost
   device.lost.then((info) => {
@@ -795,7 +796,7 @@ export async function createAntiAliasingView({
       p.sources[3] = post.baseline
     return { passes, jitter }
   }
-  async function draw(w, h) {
+  async function draw(w, h, onSubmitted, overlap) {
     check()
     if (
       !Number.isInteger(w) ||
@@ -1122,8 +1123,14 @@ export async function createAntiAliasingView({
       encoder.copyBufferToBuffer(timingResolve, 0, timingRead, 0, stages.length * 16)
     }
     device.queue.submit([encoder.finish()])
+    onSubmitted?.()
     const waitStart = timed ? performance.now() : 0
-    await device.queue.onSubmittedWorkDone()
+    const frameDone = device.queue.onSubmittedWorkDone()
+    // Orbit can start recording its next frame while the current one finishes.
+    // Waiting on the previous submission bounds the queue to two frames.
+    const requiredFence = overlap && !timed ? previousFrameDone : frameDone
+    previousFrameDone = frameDone
+    await requiredFence
     const queueWaitMs = timed ? performance.now() - waitStart : 0
     const error = await device.popErrorScope()
     if (error) throw Error(error.message)
@@ -1296,9 +1303,9 @@ export async function createAntiAliasingView({
       check()
       reset()
     },
-    drawFrame(w, h) {
+    drawFrame(w, h, onSubmitted, overlap) {
       check()
-      const operation = tail.then(() => draw(w, h))
+      const operation = tail.then(() => draw(w, h, onSubmitted, overlap))
       tail = operation.catch(() => {})
       return operation
     },

@@ -284,7 +284,7 @@ class Renderer {
         true)
     )
   }
-  async #drawAA(width, height) {
+  async #drawAA(width, height, onSubmitted, overlap) {
     if (this.#requiresDeferredMaterialPass() && !canUseDeferred(this.#device.limits))
       throw Error('Fabric sheen requires deferred WebGPU support')
     if (!this.#model && this.#rasterSettings.pipeline === 'deferred')
@@ -395,7 +395,7 @@ class Renderer {
       this.#aaView.setAntiAliasing(this.#aaSettings)
       this.#aaView.setPostProcessing(this.#postSettings)
     }
-    await this.#aaView.drawFrame(width, height)
+    await this.#aaView.drawFrame(width, height, onSubmitted, overlap)
     this.#aaRemaining = Math.max(0, this.#aaRemaining - 1)
     this.#postRemaining = Math.max(0, this.#postRemaining - 1)
   }
@@ -1409,13 +1409,13 @@ class Renderer {
     this.#clear = [...color]
     this.#parameterPanel?.refresh()
   }
-  drawFrame() {
+  drawFrame(onSubmitted, { overlap = false } = {}) {
     this.#check()
-    const frame = this.#renderTail.then(() => this.#drawFrame())
+    const frame = this.#renderTail.then(() => this.#drawFrame(onSubmitted, overlap))
     this.#renderTail = frame.catch(() => {})
     return frame
   }
-  async #drawFrame() {
+  async #drawFrame(onSubmitted, overlap) {
     this.#check()
     this.#refreshAnimationShadows()
     this.#model?.setRasterSettings(this.#fogSettings, this.#shadowSettings, this.#lights,
@@ -1458,6 +1458,7 @@ class Renderer {
     }
     this.#device.pushErrorScope('validation')
     let failure
+    let fencedByView = false
     try {
       if (
         this.#renderMode !== 'ray-tracing' &&
@@ -1470,9 +1471,10 @@ class Renderer {
           this.#hasViewportGrid() ||
           this.#useHalfShadows() ||
           this.#hasRasterTransparency())
-      )
-        await this.#drawAA(viewport.width, viewport.height)
-      else if (this.#model) {
+      ) {
+        await this.#drawAA(viewport.width, viewport.height, onSubmitted, overlap && !this.#surfaceFrame)
+        fencedByView = true
+      } else if (this.#model) {
         if (this.#renderMode === 'ray-tracing' || this.#aoSettings.enabled)
           await this.#model.drawPath(
             this.getViewCamera(),
@@ -1517,7 +1519,7 @@ class Renderer {
         this.#device.queue.submit([encoder.finish()])
       }
       if (this.#surfaceFrame) this.#surface.present(this.#outputContext, viewport, this.#clear)
-      await this.#device.queue.onSubmittedWorkDone()
+      if (!fencedByView || this.#surfaceFrame) await this.#device.queue.onSubmittedWorkDone()
     } catch (e) {
       failure = e
     }

@@ -122,3 +122,10 @@ sample, or `null` before a sample exists or if timestamp queries are unavailable
 on tile GPUs. `gpuSpanMs` spans the first through last timed pass. Sparse compute
 dispatches have no separate stage entry. `queueWaitMs` measures host wait at the
 completion fence and overlaps GPU work. Profiling is off by default.
+
+For continuous full-canvas multipass raster rendering, call
+`drawFrame(onSubmitted, { overlap: true })` to allow up to two GPU frames in
+flight. The optional synchronous callback runs when that pass submits its
+commands. Queue the next animation tick there. Use `await renderer.waitIdle()`
+before capturing the completed frame. Ordinary `drawFrame()` calls and frames
+with GPU timing enabled wait for completion.
