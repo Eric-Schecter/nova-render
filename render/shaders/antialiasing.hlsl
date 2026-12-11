@@ -454,7 +454,38 @@ float4 hybridAOResolve(int2 pixel)
     age /= mass;
     float history = weighted / mass;
     float limit = .85;
-    if (aa[4].y > .5)
+    if (aa[4].y > 1.5)
+    {
+        // Single-ray visibility is Bernoulli. Estimate its variance on the
+        // receiver, excluding unrelated leaves across depth and normal edges.
+        float sum = current.x, count = 1;
+        [unroll] for (int y = -1; y <= 1; ++y)
+            [unroll] for (int x = -1; x <= 1; ++x)
+            {
+                int2 tap = pixel + int2(x, y);
+                if ((x == 0 && y == 0) || any(tap < 1) || any(tap > last))
+                    continue;
+                int3 neighbor = int3(tap * 2 - 1, 0);
+                float2 depth = areaTex.Load(neighbor).xy;
+                if (abs((position.x - depth.x) + (position.y - depth.y)) > .035
+                    || dot(normal, reflectionNormal(edgeTex.Load(neighbor).zw)) < .94)
+                    continue;
+                sum += colorTex.Load(int3(tap, 0)).x;
+                count += 1;
+            }
+        float mean = sum / count;
+        float variance = mean * (1 - mean);
+        float noise = saturate(4 * variance);
+        // A leaf can uncover a stationary floor. Shorten history when the
+        // neighborhood coherently disagrees, even with zero receiver motion.
+        float change = smoothstep(.12, .48, abs(history - mean)) * (1 - .6 * noise);
+        float speed = saturate(length(motion.xy * extent) * .25);
+        limit = lerp(.69 + .13 * noise, .27, max(change, speed));
+        float radius = .09 + 1.4 * sqrt(max(variance, 0));
+        history = clamp(history, mean - radius, mean + radius);
+        current.x = lerp(current.x, mean, .58 * saturate((count - 1) * .25));
+    }
+    else if (aa[4].y > .5)
     {
         // A moving caster can change visibility on a stationary receiver.
         // Reject obsolete shadows where the current cross agrees on a change.

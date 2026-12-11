@@ -1094,7 +1094,7 @@ namespace render::detail
                   !(environment && environmentSettings.showBackground) && !viewportGrid.enabled,
                   halfShadows,
                   halfShadows && presentHalfShadows,
-                  TemporalRasterShadows());
+                  TemporalRasterShadows() ? shadowSettings.samples : 0u);
                 rasterAA.previousJoints = model->jointMatrices;
                 return &image;
             }

@@ -47,7 +47,7 @@ namespace render::detail
           bool                          solidBackground = true,
           bool                          halfRasterShadows = false,
           bool                          presentOnGPU = false,
-          bool                          temporalRaster = false)
+          uint32_t                      temporalShadowSamples = 0)
         {
             auto settings     = requestedSettings;
             auto postSettings = requestedPost;
@@ -128,7 +128,7 @@ namespace render::detail
                                          && !hybridDebug && modelSettings.view == GBufferView::Final;
             if (deferred)
             {
-                if (denoiseReflections || temporalShadows || halfAO || temporalRaster)
+                if (denoiseReflections || temporalShadows || halfAO || temporalShadowSamples)
                     add(-2, AARawMotion);
                 add(-4, AAModelBase);
                 if (hybrid || halfRasterShadows)
@@ -318,9 +318,9 @@ namespace render::detail
                 }
                 // AO and raster shadows are mutually exclusive scalar visibility
                 // signals. Share the half-size motion/normal/depth history.
-                if (halfAO || temporalRaster)
+                if (halfAO || temporalShadowSamples)
                 {
-                    const int raw = temporalRaster ? AACompactShadow0 : AAHybridAO;
+                    const int raw = temporalShadowSamples ? AACompactShadow0 : AAHybridAO;
                     const int currentVisibility = frames % 2 ? AAAOHistoryB : AAAOHistoryA;
                     auto* resolve = add(30, currentVisibility);
                     resolve->sources[0] = raw;
@@ -330,7 +330,7 @@ namespace render::detail
                     resolve->sources[5] = AAAOPreviousGuide;
                     resolve->sources[6] = AAModelPosition;
                     resolve->uniforms[2][3] = 1;
-                    resolve->uniforms[4][1] = temporalRaster ? 1.f : 0.f;
+                    resolve->uniforms[4][1] = temporalShadowSamples == 1 ? 2.f : temporalShadowSamples ? 1.f : 0.f;
 
                     auto* guide = add(30, AAAOPreviousGuide);
                     guide->sources[1] = AAModelNormal;
