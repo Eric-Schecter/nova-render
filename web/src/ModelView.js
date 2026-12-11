@@ -747,7 +747,7 @@ export async function createModelView(device, context, url, shaderURL, suppliedD
         currentScene[75] = rasterGlobals + 1
         currentScene[67] = hybrid ? 1 : 0
         currentScene[71] = hybrid?.shadowSamples || 1
-        currentScene[79] = halfShadows ? 2 : hybrid?.shadows ? 1 : 0
+        currentScene[79] = halfShadows ? 2 : hybrid?.shadows || passes.some(p => p.shadowReplay) ? 1 : 0
         const denoiseReflections =
           hybrid?.reflections && hybrid.halfResolutionReflections && hybrid.reflectionDenoising
         // Negative frame indices rotate reflection rays without changing AO or shadow sampling.

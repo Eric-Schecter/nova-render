@@ -123,6 +123,22 @@ on tile GPUs. `gpuSpanMs` spans the first through last timed pass. Sparse comput
 dispatches have no separate stage entry. `queueWaitMs` measures host wait at the
 completion fence and overlaps GPU work. Profiling is off by default.
 
+Each stage includes raw `gpuMs`, relative `startMs` and `endMs`, and
+`completionDeltaMs` (advance of the latest completion in submission order,
+including gaps). Completion deltas sum to the frame span, but cannot attribute
+exclusive execution time. `coveredMs` is the interval union, `gapMs` the uncovered
+span, and `overlapMs` the excess of summed durations over the union.
+
+Use `gpuTiming: 'shadow-diagnostics'` for a separate diagnostic run on deferred
+PBR raster scenes with shadows in final view. Full resolution reports
+`shadowReplayMs` for a standalone visibility pass using the same G-buffer.
+Inline lighting and transparent shading follow different execution paths.
+Estimate the actual impact with matched shadows-on/off frames. Half resolution
+reports `shadowGuides` with visible `pixels`, `misses` and `missRate` (0–1)
+for the depth/normal reconstruction test, not the number of traced rays.
+Diagnostics run after the frame fence, outside `gpuSpanMs` and `queueWaitMs`.
+They increase wall time. Use ordinary timing for FPS comparisons.
+
 For continuous full-canvas multipass raster rendering, call
 `drawFrame(onSubmitted, { overlap: true })` to allow up to two GPU frames in
 flight. The optional synchronous callback runs when that pass submits its

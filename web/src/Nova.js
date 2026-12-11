@@ -53,7 +53,7 @@ export async function createRenderer({ canvas, shaderDirectory = '/generated/', 
     device.destroy()
     throw Error('Cannot create a WebGPU canvas context')
   }
-  return new Renderer(canvas, device, context, shaderDirectory)
+  return new Renderer(canvas, device, context, shaderDirectory, gpuTiming)
 }
 class Renderer {
   #canvas
@@ -297,6 +297,11 @@ class Renderer {
           get shadowLightCount() {
             return owner.#lights?.length ?? 1
           },
+          get profileShadows() {
+            return owner.#shadowDiagnostics && owner.#sceneModel && owner.#renderMode === 'raster' &&
+              owner.#shadowSettings.enabled && owner.#rasterSettings.view === 'final' &&
+              owner.#lighting === 'pbr' && this.raster.pipeline === 'deferred'
+          },
           get halfShadows() {
             return owner.#useHalfShadows()
           },
@@ -457,7 +462,9 @@ class Renderer {
   #model
   #shaderDirectory
   #camera = { yaw: 0, pitch: 0, distance: 3.6, exposure: 1 }
-  constructor(canvas, device, context, shaderDirectory) {
+  #shadowDiagnostics
+  constructor(canvas, device, context, shaderDirectory, gpuTiming) {
+    this.#shadowDiagnostics = gpuTiming === 'shadow-diagnostics' && device.features.has('timestamp-query')
     this.#shaderDirectory = shaderDirectory
     this.#canvas = canvas
     this.#device = device
