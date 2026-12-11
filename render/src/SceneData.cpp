@@ -248,7 +248,8 @@ namespace render::detail
             {
                 m.shadowFirst = 0;
                 m.shadowNodes = 0;
-                if (!casters.count(id))
+                // AppendAnimatedShadows supplies a posed BVH per animated caster.
+                if (!casters.count(id) || m.data->animation)
                     continue;
                 m.shadowFirst    = uint32_t(shadow.size());
                 m.shadowNodes    = m.picking->ShadowNodeCount();
@@ -838,7 +839,7 @@ namespace render::detail
             {
                 // A growth animation's bind pose can place mature leaves in overlapping branches.
                 // Build the traversal order from the actual clip before refitting subsequent frames.
-                p.queryPick = std::make_shared<PickMesh>(geometry);
+                p.queryPick = std::make_shared<PickMesh>(geometry, true);
             }
             p.poseTopology = p.queryPick;
         }

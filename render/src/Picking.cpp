@@ -54,7 +54,7 @@ namespace render::detail
             return true;
         }
     } // namespace
-    PickMesh::PickMesh(std::shared_ptr<const ModelData> data, bool staticScene)
+    PickMesh::PickMesh(std::shared_ptr<const ModelData> data, bool preferSAH)
       : data_(std::move(data))
     {
         if (!data_ || data_->vertices.size() % 3 || data_->vertices.size() / 3 > std::numeric_limits<uint32_t>::max())
@@ -62,7 +62,7 @@ namespace render::detail
         for (uint32_t i = 0; i < data_->vertices.size() / 3; ++i)
             if (data_->vertices[size_t(i) * 3].uv1[2] == 0)
                 triangles_.push_back(i);
-        if (staticScene && triangles_.size() >= 32768)
+        if (preferSAH && triangles_.size() >= 32768)
             BuildSAH();
         else if (!triangles_.empty())
             Build(0, uint32_t(triangles_.size()));

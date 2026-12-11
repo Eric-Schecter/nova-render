@@ -264,6 +264,8 @@ int main(int argc, char** argv)
         auto mask = [&](const std::string& name, bool seek) {
             shadowScene[0].castShadow = true;
             backend->SetScene(sources, shadowScene);
+            if (!backend->scene.shadowRecords.empty())
+                throw std::runtime_error("Animated caster duplicated in static shadow data");
             if (seek)
                 backend->SetSceneAnimation("b", {1, clips[1].duration * .4f, 1, false, true});
             auto on                   = draw(name);

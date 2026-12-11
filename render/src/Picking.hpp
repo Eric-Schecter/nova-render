@@ -20,7 +20,7 @@ namespace render::detail
       public:
         std::vector<std::array<float, 48>> ShadowRecords() const;
         uint32_t                           ShadowNodeCount() const { return uint32_t(nodes_.size()); }
-        explicit PickMesh(std::shared_ptr<const ModelData> data, bool staticScene = false);
+        explicit PickMesh(std::shared_ptr<const ModelData> data, bool preferSAH = false);
         // Animation poses preserve vertex order and primitive types.
         std::shared_ptr<PickMesh> RefitPose(std::shared_ptr<const ModelData> pose) const;
         std::optional<MeshHit> Pick(const PickVector& origin, const PickVector& direction, double limit) const;
