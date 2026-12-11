@@ -161,12 +161,14 @@ struct CanopyProjection
 {
     glm::vec4 x{}, y{}, z{};
     glm::mat4 world{1.f};
+    bool pcss = false;
 } canopy;
 
 void EncodeCanopyMap(id<MTLCommandBuffer> command)
 {
     canopy = {};
-    if (!std::getenv("NOVA_METAL_CANOPY_MAP") || !TemporalRasterShadows() || shadowRefits.size() != 1
+    const auto* mode = std::getenv("NOVA_METAL_CANOPY_MAP");
+    if (!mode || !TemporalRasterShadows() || shadowRefits.size() != 1
         || !shadowRefits[0].topology->HasShadowRemap())
         return;
     const auto& job = shadowRefits[0];
@@ -185,7 +187,7 @@ void EncodeCanopyMap(id<MTLCommandBuffer> command)
     const auto x = glm::normalize(glm::cross(z, std::abs(z.y) < .99f ? glm::vec3(0,1,0) : glm::vec3(1,0,0)));
     const auto y = glm::cross(z, x);
     auto axis = [&](glm::vec3 v) { return glm::vec4(v, -glm::dot(v, center)) / radius; };
-    canopy = {axis(x), axis(y), axis(z), world};
+    canopy = {axis(x), axis(y), axis(z), world, std::string_view(mode) == "pcss"};
     if (!canopyPipeline)
     {
         canopyPipeline = AAPipeline("canopy-map.metallib", 1);
@@ -205,7 +207,7 @@ void EncodeCanopyMap(id<MTLCommandBuffer> command)
     color.storeAction = MTLStoreActionStore;
     auto encoder = [command renderCommandEncoderWithDescriptor:pass];
     [encoder setRenderPipelineState:canopyPipeline];
-    [encoder setVertexBytes:&canopy length:sizeof(canopy) atIndex:0];
+    [encoder setVertexBytes:&canopy length:sizeof(glm::vec4) * 7 atIndex:0];
     auto nodes = job.topology->ShadowNodeCount();
     size_t first = cache.root + (cache.compact ? (nodes + 3) / 4 : nodes);
     [encoder setVertexBuffer:sceneInstanceBuffer offset:first * sizeof(InstanceData) atIndex:1];

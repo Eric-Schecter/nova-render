@@ -621,7 +621,8 @@ namespace render::detail
                     }
                     if (pass.program == -11)
                     {
-                        [e setFragmentBytes:&canopy length:sizeof(glm::vec4) * 3 atIndex:26];
+                        const glm::vec4 projection[] = {canopy.x, canopy.y, canopy.z, glm::vec4(canopy.pcss ? 1.f : 0.f)};
+                        [e setFragmentBytes:projection length:sizeof(projection) atIndex:26];
                         [e setFragmentTexture:(canopyMap ? canopyMap : modelTextures[0]) atIndex:10];
                     }
                     [e setRenderPipelineState:active];

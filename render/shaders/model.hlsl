@@ -339,8 +339,58 @@ bool sceneOccluded(uint header, float3 origin, float3 direction, float maxDistan
 #if defined(NOVA_PACKED_SHADOW_NODES) && defined(NOVA_COMPACT_SHADOWS)
 [[vk::binding(26, 3)]] cbuffer CanopyProjection : register(b26)
 {
-    float4 canopyX, canopyY, canopyZ;
+    float4 canopyX, canopyY, canopyZ, canopyOptions;
 };
+// A negative result requests exact visibility for near contacts, fine
+// silhouettes or receivers outside the single-proxy projection.
+float canopyPCSS(float3 position, float softness)
+{
+    float4 p = float4(position, 1);
+    float3 q = float3(dot(p, canopyX), dot(p, canopyY), dot(p, canopyZ));
+    if (any(abs(q.xy) > .94) || softness <= .0001)
+        return -1;
+    float2 uv = (q.xy * float2(.5, -.5) + .5) * 1024;
+    float center = pathTexture.Load(int3(uv, 0)).x - q.z;
+    if (abs(center) < .012)
+        return -1;
+
+    // Depth is in units of projection radius, increasing toward the sun.
+    float scale = softness * .006 * 512;
+    float search = clamp((1 - q.z) * scale, 1, 26);
+    float sum = max(center, 0);
+    float blockers = center > 0 ? 1 : 0;
+    [unroll] for (int i = 0; i < 12; ++i)
+    {
+        float angle = i * 2.39996323;
+        float2 tap = uv + float2(cos(angle), sin(angle)) * (search * sqrt((i + .5) / 12));
+        float dz = pathTexture.Load(int3(tap, 0)).x - q.z;
+        if (dz > .001)
+        {
+            sum += dz;
+            blockers += 1;
+        }
+    }
+    if (blockers == 0)
+        return 1;
+    // The map stores the sun-facing layer. Bias its blocker distance
+    // toward the canopy interior to retain small openings between leaves.
+    float radius = min(.75 * sum / blockers * scale, 26);
+    if (radius < 1.25)
+        return -1;
+
+    // Fixed disk in light space avoids injecting new temporal noise.
+    float visible = 0;
+    [unroll] for (int j = 0; j < 32; ++j)
+    {
+        float angle = j * 2.39996323 + .75;
+        float2 tap = uv + float2(cos(angle), sin(angle)) * (radius * sqrt((j + .5) / 32));
+        visible += pathTexture.Load(int3(tap, 0)).x <= q.z + .001 ? 1 : 0;
+    }
+    // Isolated pinholes or twigs can be smaller than the filter footprint.
+    if ((visible <= 2 && center < 0) || (visible >= 30 && center > 0))
+        return -1;
+    return visible / 32;
+}
 bool denseCanopy(float3 position, float softness)
 {
     float4 p = float4(position, 1);
@@ -1791,8 +1841,10 @@ HybridShadowTargets traceHybridShadow(SkyOut input, int3 pixel)
             }
 #endif
 #if defined(NOVA_PACKED_SHADOW_NODES) && defined(NOVA_COMPACT_SHADOWS)
-            if (denseCanopy(position, globals.emissive.z))
-                visibility[0] = 0;
+            float mapped = canopyOptions.x > .5 ? canopyPCSS(position, globals.emissive.z)
+                                                  : (denseCanopy(position, globals.emissive.z) ? 0 : -1);
+            if (mapped >= 0)
+                visibility[0] = mapped;
             else
 #endif
                 visibility[0] = sceneVisibility(position, normal, lightDirection.xyz, globals.emissive.z, blue, extra);
