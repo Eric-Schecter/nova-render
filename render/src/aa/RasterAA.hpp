@@ -44,7 +44,8 @@ namespace render::detail
           const HybridSettings&         hybridSettings   = {},
           size_t                        shadowLightCount = 0,
           const SceneOutlines*          outlines = nullptr,
-          bool                          solidBackground = true)
+          bool                          solidBackground = true,
+          bool                          halfRasterShadows = false)
         {
             auto settings     = requestedSettings;
             auto postSettings = requestedPost;
@@ -128,7 +129,7 @@ namespace render::detail
                 if (denoiseReflections || temporalShadows || halfAO)
                     add(-2, AARawMotion);
                 add(-4, AAModelBase);
-                if (hybrid)
+                if (hybrid || halfRasterShadows)
                 {
                     auto addShadows = [&](int program, int target) {
                         auto* shadow = add(program, target);
@@ -139,14 +140,15 @@ namespace render::detail
                         shadow->sources[11] = AAModelFilmMap;
                         return shadow;
                     };
-                    if (halfHybridShadows)
+                    if (halfHybridShadows || halfRasterShadows)
                     {
                         auto* coarse = addShadows(-11, AACompactShadow0);
                         coarse->uniforms[1][0] *= .5f;
                         coarse->uniforms[1][1] *= .5f;
                     }
-                    addShadows(-7, halfHybridShadows ? AAHalfShadowRaw0 : AAHybridShadow0)->sparseShadow =
-                      halfHybridShadows && hybridSettings.sparseShadowFallback;
+                    if (hybrid)
+                        addShadows(-7, halfHybridShadows ? AAHalfShadowRaw0 : AAHybridShadow0)->sparseShadow =
+                          halfHybridShadows && hybridSettings.sparseShadowFallback;
                 }
                 if (halfReflections)
                 {
@@ -348,7 +350,10 @@ namespace render::detail
                 auto* p = add(-5, sceneColor);
                 if (halfReflections)
                     p->sources[9] = resolvedReflection;
-                if (hybrid)
+                if (halfRasterShadows)
+                    for (int i = 0; i < 4; i++)
+                        p->sources[4 + i] = AACompactShadow0 + i;
+                else if (hybrid)
                     for (int i = 0; i < 4; i++)
                         p->sources[4 + i] = (i < shadowGroups ? resolvedShadows : AAHybridShadow0) + i;
                 for (int i = 0; i < 4; i++)

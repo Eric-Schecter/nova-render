@@ -9,5 +9,7 @@ namespace render
         float    softness = 1;
         uint32_t samples  = 8;
         float    bias     = .002f;
+        // PBR scene rasterization uses guided deferred shadows when compatible.
+        bool     halfResolution = false;
     };
 } // namespace render

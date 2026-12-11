@@ -1653,7 +1653,7 @@ HybridShadowTargets traceHybridShadow(SkyOut input, int3 pixel)
     HybridShadowTargets output;
     float        visibility[16];
     [unroll] for (uint j = 0; j < 16; j++) visibility[j] = 1;
-    if (gBase.Load(pixel).w > 0 && (irradiance[4].w > .5 || irradiance[1].z > .5) && irradiance[3].w > .5)
+    if (gBase.Load(pixel).w > 0 && irradiance[4].w > .5 && irradiance[3].w > .5)
     {
         float3 position = surfacePosition(input, gPosition.Load(pixel).xy), normal = octDecode(gNormals.Load(pixel).zw);
         uint   header        = uint(irradiance[3].w) - 1;
@@ -1713,7 +1713,7 @@ HybridShadowTargets HybridShadowPSMain(SkyOut input)
 #if defined(NOVA_COMPACT_SHADOWS)
     {
 #else
-    if (irradiance[1].z > .5)
+    if (irradiance[4].w > 1.5)
     {
 #endif
         pixel.xy = min((pixel.xy - 1) * 2, extent - 1) + 1;
@@ -2792,7 +2792,7 @@ float4 shadeDeferred(SkyOut input, bool gridVisible)
     s.roughness       = base.w;
     s.normal          = octDecode(normals.xy);
     s.geometricNormal = octDecode(normals.zw);
-    if (irradiance[1].z > .5 && irradiance[3].w > .5)
+    if (irradiance[4].w > 1.5 && irradiance[3].w > .5)
         upsampleRasterShadows(s, pixel.xy, pos.x + pos.y, s.geometricNormal);
     s.position        = surfacePosition(input, pos.xy);
     float2 occlusion  = deferredOcclusion(pos.z);

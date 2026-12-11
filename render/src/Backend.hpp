@@ -1012,8 +1012,12 @@ namespace render::detail
                 return &*presentedImage;
             if (mode != RenderMode::RayTracing)
             {
+                const bool halfShadows = mode == RenderMode::Raster && scene.active && shadowSettings.enabled
+                                         && shadowSettings.halfResolution && lighting == LightingMode::PBR
+                                         && rasterSettings.method != AAMethod::MSAA && !aaTriangle
+                                         && modelRaster.view == GBufferView::Final;
                 if (
-                  rasterSettings.method == AAMethod::Off && !aaTriangle && !postSettings.enabled
+                  !halfShadows && rasterSettings.method == AAMethod::Off && !aaTriangle && !postSettings.enabled
                   && modelRaster.pipeline == RasterPipeline::Forward && !HasRasterTransparency(model.get())
                   && !HasSceneOutlines() && !(viewportGrid.enabled && model))
                     return nullptr;
@@ -1033,7 +1037,7 @@ namespace render::detail
                 ApplyRasterSettings(rasterAA.current);
                 rasterAA.current.irradiance[1][3] = mode == RenderMode::Hybrid ? 1.f : 0.f;
                 rasterAA.current.irradiance[2][3] = float(hybrid.shadowSamples);
-                rasterAA.current.irradiance[4][3] = hybrid.shadows ? 1.f : 0.f;
+                rasterAA.current.irradiance[4][3] = halfShadows ? 2.f : (hybrid.shadows ? 1.f : 0.f);
                 const bool temporalShadows        = mode == RenderMode::Hybrid && hybrid.shadows
                                              && hybrid.shadowTemporalReconstruction && hybrid.view == HybridView::Final
                                              && modelRaster.view == GBufferView::Final;
@@ -1057,7 +1061,7 @@ namespace render::detail
                 rasterAA.current.irradiance[7][3] = modelRaster.debugRange;
                 rasterAA.current.irradiance[8][3] = float(modelRaster.view);
                 auto effectiveRaster = modelRaster;
-                if (viewportGrid.enabled && model && !aaTriangle)
+                if (halfShadows || (viewportGrid.enabled && model && !aaTriangle))
                     effectiveRaster.pipeline = RasterPipeline::Deferred;
                 const auto& image = rasterAA.Render(
                   width,
@@ -1073,7 +1077,8 @@ namespace render::detail
                   hybrid,
                   lightCollectionActive ? lights.size() : 1,
                   HasSceneOutlines() ? &sceneOutlines : nullptr,
-                  !(environment && environmentSettings.showBackground) && !viewportGrid.enabled);
+                  !(environment && environmentSettings.showBackground) && !viewportGrid.enabled,
+                  halfShadows);
                 rasterAA.previousJoints = model->jointMatrices;
                 return &image;
             }

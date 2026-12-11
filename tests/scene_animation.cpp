@@ -282,6 +282,14 @@ int main(int argc, char** argv)
           std::count(shadowPose.pixels.begin(), shadowPose.pixels.end(), 255) < 40
           || Difference(shadowBind, shadowPose) < .03)
             throw std::runtime_error("Animated shadow did not follow pose or cast flag");
+        shadows.halfResolution = true;
+        backend->SetShadows(shadows);
+        const auto halfPose = mask("shadow-pose-half", true);
+        if (std::count(halfPose.pixels.begin(), halfPose.pixels.end(), 255) < 40
+            || Difference(shadowBind, halfPose) <= Difference(shadowPose, halfPose))
+            throw std::runtime_error("Guided shadow lost the animated pose");
+        shadows.halfResolution = false;
+        backend->SetShadows(shadows);
         backend->LoadModel(detail::LoadGLB(assets / "SkinningRobot/SkinningRobot.glb"));
         auto singleShadow = [&](const std::string& label, float time) {
             backend->SetAnimationState({1, time, 1, false, true});
