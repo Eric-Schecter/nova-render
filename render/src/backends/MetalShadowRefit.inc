@@ -6,6 +6,7 @@ struct RefitCache
     id<MTLBuffer> order = nil;
     uint32_t root = 0;
     float materialOffset = 0;
+    bool compact = false;
 };
 std::vector<RefitCache> refitCache;
 id<MTLComputePipelineState> refitPipeline = nil;
@@ -24,11 +25,21 @@ void InitializeShadowRefit()
 #endif
 }
 
+// Four 48-byte nodes share a scene record. Triangles remain record-aligned.
+bool CompactRefitNodes() const
+{
+    return TemporalRasterShadows() && !std::getenv("NOVA_METAL_WIDE_SHADOW_NODES");
+}
+
 size_t RefitRecordCount() const
 {
     size_t count = 0;
+    const bool compact = CompactRefitNodes();
     for (const auto& job : shadowRefits)
-        count += job.topology->ShadowNodeCount() + job.topology->ShadowTriangleCount();
+    {
+        const auto nodes = job.topology->ShadowNodeCount();
+        count += (compact ? (nodes + 3) / 4 : nodes) + job.topology->ShadowTriangleCount();
+    }
     return count;
 }
 
@@ -54,6 +65,7 @@ void EncodeShadowRefit(id<MTLCommandBuffer> command)
     }
 
     // The CPU uploads the scene prefix only. The tail holds persistent BVHs.
+    const bool compact = CompactRefitNodes();
     auto* records = static_cast<InstanceData*>(sceneInstanceBuffer.contents);
     uint32_t root = uint32_t(RasterInstances().size());
     for (size_t i = 0; i < shadowRefits.size(); ++i)
@@ -62,7 +74,8 @@ void EncodeShadowRefit(id<MTLCommandBuffer> command)
         auto& cache = refitCache[i];
         const auto nodes = job.topology->ShadowNodeCount();
         const auto triangles = uint32_t(job.topology->ShadowTriangleCount());
-        const bool rebuild = cache.topology.lock() != job.topology || cache.root != root
+        const auto nodeRecords = compact ? (nodes + 3) / 4 : nodes;
+        const bool rebuild = cache.compact != compact || cache.topology.lock() != job.topology || cache.root != root
                              || cache.materialOffset != job.materialOffset;
         if (rebuild)
         {
@@ -78,7 +91,21 @@ void EncodeShadowRefit(id<MTLCommandBuffer> command)
                         localLight[axis] += normal[axis * 4 + k] * directionalLight.direction[k];
             }
             job.topology->AppendShadowRecords(initial, 0, job.materialOffset, localLight);
-            std::memcpy(records + root, initial.data(), initial.size() * sizeof(InstanceData));
+            if (compact)
+            {
+                auto* dst = reinterpret_cast<unsigned char*>(records + root);
+                for (uint32_t n = 0; n < nodes; ++n, dst += 48)
+                {
+                    const auto& box = initial[n];
+                    std::memcpy(dst, box.baseColor, 16);
+                    std::memcpy(dst + 16, box.material, 16);
+                    std::memcpy(dst + 32, box.uv, 16);
+                }
+                std::memcpy(records + root + nodeRecords, initial.data() + nodes, triangles * sizeof(InstanceData));
+            }
+            else
+                std::memcpy(records + root, initial.data(), initial.size() * sizeof(InstanceData));
+            cache.compact = compact;
             auto order = job.topology->ShadowRefitOrder(cache.levels, &cache.dynamicLevels);
             cache.order = [device newBufferWithBytes:order.data() length:order.size() * sizeof(uint32_t)
                                              options:MTLResourceStorageModeShared];
@@ -89,7 +116,7 @@ void EncodeShadowRefit(id<MTLCommandBuffer> command)
             cache.materialOffset = job.materialOffset;
         }
         records[job.instance].uv[1] = float(root - rasterGlobals - 1);
-        records[job.instance].uv[3] = float(nodes);
+        records[job.instance].uv[3] = compact ? -float(nodes) : float(nodes);
         auto encoder = [command computeCommandEncoder];
         [encoder setComputePipelineState:refitPipeline];
         [encoder setBuffer:skinInputs offset:0 atIndex:0];
@@ -97,7 +124,7 @@ void EncodeShadowRefit(id<MTLCommandBuffer> command)
         [encoder setBuffer:cache.order offset:0 atIndex:2];
         [encoder setBuffer:sceneInstanceBuffer offset:0 atIndex:3];
         auto dispatch = [&](uint32_t first, uint32_t count, uint32_t skin) {
-            uint32_t params[] = {root, job.firstVertex, job.paletteOffset, nodes, first, count, skin, 0};
+            uint32_t params[] = {root, job.firstVertex, job.paletteOffset, nodes, first, count, skin, compact ? 1u : 0u};
             [encoder setBytes:params length:sizeof(params) atIndex:4];
             [encoder dispatchThreadgroups:MTLSizeMake((count + 63) / 64, 1, 1)
                     threadsPerThreadgroup:MTLSizeMake(64, 1, 1)];
@@ -119,6 +146,6 @@ void EncodeShadowRefit(id<MTLCommandBuffer> command)
             dispatch(end, count, 0);
         }
         [encoder endEncoding];
-        root += triangles + nodes;
+        root += triangles + nodeRecords;
     }
 }

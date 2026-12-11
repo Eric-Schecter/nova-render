@@ -158,13 +158,19 @@ foreach(stage IN LISTS _nova_stages)
         list(APPEND SHADER_OUTPUTS "${output}")
     elseif(APPLE)
         # Metal uses D3D's Y convention: never reuse the Y-inverted Vulkan module.
+        # Half-resolution visibility, thin-receiver retracing and transparent shading
+        # all read the same GPU-refitted shadow tree.
+        set(_metal_node_define)
+        if(stage STREQUAL "frag" AND shader_name MATCHES "^model-(hybrid-shadow-compact|deferred|oit)$")
+            set(_metal_node_define -DNOVA_PACKED_SHADOW_NODES=1)
+        endif()
         set(spv "${SHADER_OUTPUT_DIR}/${shader_name}.${stage}.metal.spv")
         set(msl "${SHADER_OUTPUT_DIR}/${shader_name}.${stage}.metal")
         set(air "${SHADER_OUTPUT_DIR}/${shader_name}.${stage}.air")
         add_custom_command(OUTPUT "${spv}"
             COMMAND ${CMAKE_COMMAND} -E make_directory "${SHADER_OUTPUT_DIR}"
             COMMAND "${NOVA_DXC_EXECUTABLE}" -spirv -fspv-target-env=vulkan1.0
-                ${_nova_shader_defines} -T ${profile} -E ${entry} -Fo "${spv}" "${_hlsl}"
+                ${_nova_shader_defines} ${_metal_node_define} -T ${profile} -E ${entry} -Fo "${spv}" "${_hlsl}"
             DEPENDS "${_hlsl}" ${_nova_shader_extra_deps} "${NOVA_DXC_EXECUTABLE}" VERBATIM)
         add_custom_command(OUTPUT "${msl}"
             COMMAND "${NOVA_SPIRV_CROSS_EXECUTABLE}" "${spv}" --msl ${NOVA_METAL_PLATFORM_ARGS} --msl-version 20100 --msl-decoration-binding

@@ -126,11 +126,26 @@ struct PackedInstanceData
     float4 emissive;
     float4 uv;
 };
+#if defined(NOVA_PACKED_SHADOW_NODES)
+// Metal refit jobs can pack four BVH nodes into one instance. Expose the
+// same binding in 16-byte rows so mixed static and animated meshes coexist.
+[[vk::binding(14, 0)]] StructuredBuffer<float4> sceneRows : register(t11);
+PackedInstanceData packedInstance(uint index)
+{
+    uint i = index * 12;
+    PackedInstanceData p = {{sceneRows[i], sceneRows[i+1], sceneRows[i+2], sceneRows[i+3]},
+                            {sceneRows[i+4], sceneRows[i+5], sceneRows[i+6], sceneRows[i+7]},
+                            sceneRows[i+8], sceneRows[i+9], sceneRows[i+10], sceneRows[i+11]};
+    return p;
+}
+#else
 [[vk::binding(14, 0)]] StructuredBuffer<PackedInstanceData> instances : register(t11);
+PackedInstanceData packedInstance(uint index) { return instances[index]; }
+#endif
 
 InstanceData loadInstance(uint index)
 {
-    PackedInstanceData packed = instances[index];
+    PackedInstanceData packed = packedInstance(index);
     InstanceData record;
     record.world = transpose(float4x4(packed.world.c0, packed.world.c1, packed.world.c2, packed.world.c3));
     record.normalMatrix = transpose(float4x4(
@@ -278,10 +293,27 @@ bool sceneOccluded(uint header, float3 origin, float3 direction, float maxDistan
         float3 inverseDirection = 1 / float3(parallel.x ? 1 : localDirection.x,
                                             parallel.y ? 1 : localDirection.y,
                                             parallel.z ? 1 : localDirection.z);
-        uint   root = header + 1 + uint(instance.uv.y), node = 0, count = uint(instance.uv.w);
+        uint   root = header + 1 + uint(instance.uv.y), node = 0, count = uint(abs(instance.uv.w));
+        uint triangleBase = root;
+#if defined(NOVA_PACKED_SHADOW_NODES)
+        // Negative counts identify the packed nodes. Links are logical offsets.
+        bool compact = instance.uv.w < 0;
+        if (compact)
+            triangleBase = root + (count + 3) / 4;
+#endif
         [loop] while (node < count)
         {
+#if defined(NOVA_PACKED_SHADOW_NODES)
+            uint row = root * 12 + (compact ? node * 3 : node * 12 + 8);
+            InstanceData box = (InstanceData)0;
+            box.baseColor = sceneRows[row];
+            box.material = sceneRows[row + 1];
+            box.uv = sceneRows[row + (compact ? 2 : 3)];
+            if (compact)
+                box.uv.z -= float(count);
+#else
             InstanceData box = loadInstance(root + node);
+#endif
             if (!shadowBox(box.baseColor.xyz, box.material.xyz, localOrigin, inverseDirection, parallel, maxDistance))
             {
                 node = uint(box.baseColor.w);
@@ -294,7 +326,7 @@ bool sceneOccluded(uint header, float3 origin, float3 direction, float maxDistan
                 continue;
             }
             [loop] for (uint t = 0; t < triangles; t++) if (shadowTriangle(
-                                                              loadInstance(root + uint(box.uv.z) + t),
+                                                              loadInstance(triangleBase + uint(box.uv.z) + t),
                                                               localOrigin,
                                                               localDirection,
                                                               maxDistance,
@@ -2807,7 +2839,7 @@ float4 shadeDeferred(SkyOut input, bool gridVisible)
                 * skyParams.x),
               1);
         if (gridVisible)
-            return float4(instances[uint(irradiance[3].w) - 1].normalMatrix.c0.yzw, 1);
+            return float4(packedInstance(uint(irradiance[3].w) - 1).normalMatrix.c0.yzw, 1);
         discard;
     }
     float4      normals = gNormals.Load(pixel), pos = gPosition.Load(pixel), emission = gEmission.Load(pixel);
@@ -2976,14 +3008,14 @@ float4 viewportGridOverlay(SkyOut input)
         || (irradiance[1].w > .5 && (irradiance[5].w > .5 || loadInstance(uint(irradiance[3].w) - 1).world._m30 != 0)))
         return 0;
     uint header = uint(irradiance[3].w) - 1;
-    float4 grid = instances[header].normalMatrix.c1;
+    float4 grid = packedInstance(header).normalMatrix.c1;
     if (grid.x <= 0)
         return 0;
     float3 origin = cameraUp.w < 0 ? surfacePosition(input, 0) - cameraForward.xyz : eyeExposure.xyz;
     float3 ray = cameraUp.w < 0 ? cameraForward.xyz : input.direction;
     float depth = (grid.z - origin.y) / (abs(ray.y) > 1e-6 ? ray.y : 1e-6);
     float3 planePosition = origin + ray * clamp(depth, 0, 1e6);
-    float4 minorColor = instances[header].normalMatrix.c2, majorColor = instances[header].normalMatrix.c3;
+    float4 minorColor = packedInstance(header).normalMatrix.c2, majorColor = packedInstance(header).normalMatrix.c3;
     float distance = length(planePosition - origin);
     float minor = gridCoverage(planePosition.xz, grid.x, grid.w) * minorColor.a
                   * (1 - smoothstep(20, 80, distance / grid.x));
