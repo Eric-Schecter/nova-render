@@ -197,7 +197,7 @@ int main(int argc, char** argv)
             throw std::runtime_error("Material edit lost state");
         auto caps = backend->GetAnimationCapabilities();
         if (
-          !caps.skeletal || !caps.instancePlayback || !caps.gpuSkinning || caps.morph || !caps.dynamicShadows
+          !caps.skeletal || !caps.instancePlayback || !caps.gpuSkinning || !caps.morph || !caps.dynamicShadows
           || !caps.posedPicking || !caps.posedBounds)
             throw std::runtime_error("False animation capabilities");
         for (auto mode : {RenderMode::Hybrid, RenderMode::RayTracing})

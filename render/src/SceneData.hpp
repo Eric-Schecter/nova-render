@@ -59,10 +59,13 @@ namespace render::detail
             std::vector<JointMatrix>                 palette;
             mutable std::shared_ptr<const ModelData> query;
             mutable std::shared_ptr<PickMesh>        queryPick;
+            mutable std::shared_ptr<const PickMesh>  poseTopology;
+            std::weak_ptr<const ModelData>           source;
         };
         std::map<std::string, Player>    players;
         void ApplySkinBindings(std::map<std::string, Player>&, const std::vector<SceneInstance>&) const;
         void                             CommitPalettes();
+        std::shared_ptr<const PickMesh>  PosedPicking(const std::string& id) const;
         std::shared_ptr<const ModelData> PoseGeometry(const std::string&) const;
 
         void Build(const std::vector<SceneAsset>& assets, const std::vector<SceneInstance>& input);

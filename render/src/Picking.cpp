@@ -67,6 +67,40 @@ namespace render::detail
         else if (!triangles_.empty())
             Build(0, uint32_t(triangles_.size()));
     }
+    std::shared_ptr<PickMesh> PickMesh::RefitPose(std::shared_ptr<const ModelData> pose) const
+    {
+        if (!pose || pose->vertices.size() != data_->vertices.size())
+            throw std::invalid_argument("Pose does not match picking mesh");
+        auto result = std::make_shared<PickMesh>(*this);
+        result->data_ = std::move(pose);
+        // Both builders allocate parents first. Refit the leaves, then merge child bounds.
+        for (auto it = result->nodes_.rbegin(); it != result->nodes_.rend(); ++it)
+        {
+            auto& node = *it;
+            if (!node.count)
+            {
+                const auto& left = result->nodes_[node.left];
+                const auto& right = result->nodes_[node.right];
+                for (int k = 0; k < 3; ++k)
+                {
+                    node.minimum[k] = std::min(left.minimum[k], right.minimum[k]);
+                    node.maximum[k] = std::max(left.maximum[k], right.maximum[k]);
+                }
+                continue;
+            }
+            const auto& vertices = result->data_->vertices;
+            node.minimum = node.maximum = point(vertices[size_t(triangles_[node.first]) * 3]);
+            for (uint32_t t = node.first; t < node.first + node.count; ++t)
+                for (size_t v = size_t(triangles_[t]) * 3, end = v + 3; v < end; ++v)
+                    for (int k = 0; k < 3; ++k)
+                    {
+                        const double x = vertices[v].position[k];
+                        node.minimum[k] = std::min(node.minimum[k], x);
+                        node.maximum[k] = std::max(node.maximum[k], x);
+                    }
+        }
+        return result;
+    }
     void PickMesh::BuildSAH()
     {
         static constexpr int binCount = 12;

@@ -302,6 +302,13 @@ namespace render::detail
               previous != players.end() && previous->second.assetId == i.assetId
               && previous->second.path == player.path)
                 player = previous->second;
+            if (player.source.lock() != mesh.data)
+            {
+                player.query.reset();
+                player.queryPick.reset();
+                player.poseTopology.reset();
+                player.source = mesh.data;
+            }
             player.paletteOffset = uint32_t(paletteCount);
             auto palette = EvaluateAnimation(*mesh.data->animation, player.state);
             if (palette != player.palette)
@@ -526,10 +533,7 @@ namespace render::detail
             auto player  = players.find(instance.id);
             if (player != players.end())
             {
-                auto geometry = PoseGeometry(instance.id);
-                if (!player->second.queryPick)
-                    player->second.queryPick = std::make_shared<PickMesh>(geometry);
-                picking = player->second.queryPick;
+                picking = PosedPicking(instance.id);
             }
             const auto hit = picking->Pick(
               inverse(origin - offset),
@@ -669,11 +673,9 @@ namespace render::detail
                 auto& record = records[index++];
                 if (!mesh.data->animation || !instance.castShadow || record.uv[2] == 0)
                     continue;
-                const auto& player = players.at(instance.id);
-                if (!player.queryPick)
-                    player.queryPick = std::make_shared<PickMesh>(PoseGeometry(instance.id));
-                const auto&  rows      = player.queryPick->ShadowRecords();
-                const size_t nodeCount = player.queryPick->ShadowNodeCount();
+                const auto picking = PosedPicking(instance.id);
+                const auto rows = picking->ShadowRecords();
+                const size_t nodeCount = picking->ShadowNodeCount();
                 if ((records.size() - shadowBase + rows.size()) * 192ull > shadowBVHByteLimit)
                     throw std::runtime_error("Scene shadow BVHs exceed 384 MiB");
                 record.uv[1] = float(records.size() - shadowBase);
@@ -777,6 +779,10 @@ namespace render::detail
         auto        palette   = EvaluateAnimation(data, next);
         auto playersNext = players;
         auto& player = playersNext.at(id);
+        // Large timeline seeks can jump from a collapsed growth pose to a mature tree.
+        // Repartition on the next query; ordinary playback only refits the bounds.
+        if (player.state.clip != next.clip || std::abs(player.state.time - next.time) > 1.f)
+            player.poseTopology.reset();
         player.state = next;
         player.palette = std::move(palette);
         player.query.reset();
@@ -820,6 +826,24 @@ namespace render::detail
 
 namespace render::detail
 {
+    std::shared_ptr<const PickMesh> SceneData::PosedPicking(const std::string& id) const
+    {
+        const auto& p = players.at(id);
+        if (!p.queryPick)
+        {
+            const auto geometry = PoseGeometry(id);
+            if (p.poseTopology)
+                p.queryPick = p.poseTopology->RefitPose(geometry);
+            else
+            {
+                // A growth animation's bind pose can place mature leaves in overlapping branches.
+                // Build the traversal order from the actual clip before refitting subsequent frames.
+                p.queryPick = std::make_shared<PickMesh>(geometry);
+            }
+            p.poseTopology = p.queryPick;
+        }
+        return p.queryPick;
+    }
     std::shared_ptr<const ModelData> SceneData::PoseGeometry(const std::string& id) const
     {
         const auto& p = players.at(id);

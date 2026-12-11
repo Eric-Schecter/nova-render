@@ -246,6 +246,15 @@ int main(int argc, char** argv)
             require(h && h->triangle == uint32_t(i) && h->distance == 5, "BVH hit mismatch");
             require(!mesh.Pick({double(i * 3) + .9, .9, 5}, {0, 0, -1}, 100), "Picked AABB instead of triangle");
         }
+        // Move a triangle outside its old leaf and root; another instance keeps the bind pose.
+        auto deformedData = std::make_shared<render::detail::ModelData>(*data);
+        for (size_t v = 0; v < 3; ++v)
+            deformedData->vertices[v].position[0] -= 20;
+        const auto refit = mesh.RefitPose(deformedData);
+        const auto hit = refit->Pick({-19.8, .2, 5}, {0, 0, -1}, 100);
+        require(hit && hit->triangle == 0 && hit->distance == 5, "Refit missed deformed triangle");
+        require(!refit->Pick({.2, .2, 5}, {0, 0, -1}, 100), "Refit retained stale geometry");
+        require(bool(mesh.Pick({.2, .2, 5}, {0, 0, -1}, 100)), "Refit changed shared bind pose");
         std::ofstream(argv[3]) << results.dump(2) << '\n';
         std::cout << "PASS " << fixtures.size() << " shared ray/normal/filter cases and " << triangleCount
                   << "-triangle scene BVH ("
