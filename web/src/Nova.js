@@ -145,8 +145,12 @@ class Renderer {
     this.#resetAA()
     this.#parameterPanel?.refresh()
   }
+  #frameId = 0
+  #timedFrame = null
   getRasterPassTiming() {
-    return this.#aaView?.getPassTiming() ?? null
+    if (!this.#timedFrame) return null
+    const timing = this.#aaView?.getPassTiming()
+    return timing ? { ...timing, ...structuredClone(this.#timedFrame) } : null
   }
   getMaterialCapabilities() {
     this.#check()
@@ -400,7 +404,14 @@ class Renderer {
       this.#aaView.setAntiAliasing(this.#aaSettings)
       this.#aaView.setPostProcessing(this.#postSettings)
     }
+    const timedFrame = this.#device.features.has('timestamp-query') ? {
+      frameId: this.#frameId,
+      rasterShadows: this.#renderMode === 'raster' && this.#sceneModel
+        ? { ...this.#shadowSettings, halfResolution: this.#useHalfShadows() }
+        : null,
+    } : null
     await this.#aaView.drawFrame(width, height, onSubmitted, overlap)
+    this.#timedFrame = timedFrame
     this.#aaRemaining = Math.max(0, this.#aaRemaining - 1)
     this.#postRemaining = Math.max(0, this.#postRemaining - 1)
   }
@@ -1424,6 +1435,8 @@ class Renderer {
   }
   async #drawFrame(onSubmitted, overlap) {
     this.#check()
+    this.#frameId++
+    this.#timedFrame = null
     this.#refreshAnimationShadows()
     this.#model?.setRasterSettings(this.#fogSettings, this.#shadowSettings, this.#lights,
       this.#viewportGrid, this.#clear)

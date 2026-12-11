@@ -123,7 +123,8 @@ on tile GPUs. `gpuSpanMs` spans the first through last timed pass. Sparse comput
 dispatches have no separate stage entry. `queueWaitMs` measures host wait at the
 completion fence and overlaps GPU work. Profiling is off by default.
 
-Each stage includes raw `gpuMs`, relative `startMs` and `endMs`, and
+Each sample includes a renderer-local `frameId` and scene `rasterShadows` settings
+with the selected resolution path (null outside raster scenes). Each stage includes raw `gpuMs`, relative `startMs` and `endMs`, and
 `completionDeltaMs` (advance of the latest completion in submission order,
 including gaps). Completion deltas sum to the frame span, but cannot attribute
 exclusive execution time. `coveredMs` is the interval union, `gapMs` the uncovered
