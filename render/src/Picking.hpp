@@ -27,10 +27,13 @@ namespace render::detail
                                  const PickVector& lightDirection = {}) const;
         uint32_t                           ShadowNodeCount() const { return uint32_t(nodes_.size()); }
         size_t ShadowTriangleCount() const { return triangles_.size(); }
-        std::vector<uint32_t> ShadowRefitOrder(std::vector<uint32_t>& levelSizes) const;
-        static std::shared_ptr<PickMesh> LeafShadowProxy(std::shared_ptr<const ModelData> pose);
+        std::vector<uint32_t> ShadowRefitOrder(
+          std::vector<uint32_t>& levelSizes, std::vector<uint32_t>* dynamicLevels = nullptr) const;
+        static std::shared_ptr<PickMesh> LeafShadowProxy(
+          std::shared_ptr<const ModelData> pose, const std::vector<SkinInput>* skin = nullptr);
+        uint32_t TrunkTriangles() const { return trunkTriangles_; }
         bool HasShadowRemap() const { return !shadowVertices_.empty(); }
-        explicit PickMesh(std::shared_ptr<const ModelData> data, bool preferSAH = false);
+        explicit PickMesh(std::shared_ptr<const ModelData> data, bool preferSAH = false, uint32_t trunk = 0);
         // Animation poses preserve vertex order and primitive types.
         std::shared_ptr<PickMesh> RefitPose(std::shared_ptr<const ModelData> pose) const;
         std::optional<MeshHit> Pick(const PickVector& origin, const PickVector& direction, double limit) const;
@@ -47,6 +50,7 @@ namespace render::detail
         std::shared_ptr<const ModelData> data_;
         std::vector<uint32_t>            triangles_;
         std::vector<uint32_t> shadowVertices_;
+        uint32_t trunkTriangles_ = 0, trunkRoot_ = 0;
         std::vector<Node>                nodes_;
     };
 } // namespace render::detail

@@ -246,6 +246,20 @@ int main(int argc, char** argv)
             for (int j = 0; j < 12; j += 3)
                 require(order[j] % 12 == 0 && order[j + 1] == (order[j] + 12) % 48
                           && order[j + 2] == order[j] + 2, "Leaf skin indices");
+            auto tree = std::make_shared<render::detail::ModelData>(*leaf);
+            tree->vertices.resize(57);
+            tree->skinInputs.resize(58);
+            tree->skinInputs[51].joints[0] = 1; // Mixed triangle follows the crown.
+            tree->skinInputs[54].normal[3] = 58; // Root-bound but morphed.
+            tree->skinInputs[57].joints[2] = 1;
+            tree->skinInputs[57].position[0] = .1f;
+            const auto split = render::detail::PickMesh::LeafShadowProxy(tree, &tree->skinInputs);
+            std::vector<uint32_t> moving;
+            const auto remap = split->ShadowRefitOrder(levels, &moving);
+            require(split->TrunkTriangles() == 1 && split->ShadowTriangleCount() == 7
+                      && remap[18] == 48 && remap[20] == 50, "Only rigid wood belongs in the trunk");
+            require(levels == std::vector<uint32_t>{1, 2} && moving == std::vector<uint32_t>{1, 1},
+                    "Refit must update the crown and shared root");
             leaf->vertices[46].position[0] += .1f;
             require(!render::detail::PickMesh::LeafShadowProxy(leaf)->HasShadowRemap(), "Open fan preserved");
         }

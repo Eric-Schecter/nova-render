@@ -54,15 +54,17 @@ namespace render::detail
             return true;
         }
     } // namespace
-    PickMesh::PickMesh(std::shared_ptr<const ModelData> data, bool preferSAH)
-      : data_(std::move(data))
+    PickMesh::PickMesh(std::shared_ptr<const ModelData> data, bool preferSAH, uint32_t trunk)
+      : data_(std::move(data)), trunkTriangles_(trunk)
     {
         if (!data_ || data_->vertices.size() % 3 || data_->vertices.size() / 3 > std::numeric_limits<uint32_t>::max())
             throw std::invalid_argument("Invalid picking geometry");
         for (uint32_t i = 0; i < data_->vertices.size() / 3; ++i)
             if (data_->vertices[size_t(i) * 3].uv1[2] == 0)
                 triangles_.push_back(i);
-        if (preferSAH && triangles_.size() >= 32768)
+        if (trunk && (trunk >= triangles_.size() || triangles_.size() != data_->vertices.size() / 3))
+            throw std::invalid_argument("Invalid trunk partition");
+        if (trunk || (preferSAH && triangles_.size() >= 32768))
             BuildSAH();
         else if (!triangles_.empty())
             Build(0, uint32_t(triangles_.size()));
@@ -223,7 +225,24 @@ namespace render::detail
             nodes_[index].splitAxis = uint8_t(std::max(0, splitAxis));
             return index;
         };
-        build(build, 0, uint32_t(triangles_.size()), 0);
+        const auto count = uint32_t(triangles_.size());
+        if (!trunkTriangles_)
+        {
+            build(build, 0, count, 0);
+            return;
+        }
+        // Two independent SAH trees share a threaded root. Dynamic records
+        // precede the rigid suffix in both triangle and breadth-first order.
+        nodes_.emplace_back();
+        const auto moving = build(build, 0, count - trunkTriangles_, 0);
+        trunkRoot_ = build(build, count - trunkTriangles_, trunkTriangles_, 0);
+        nodes_[0].left = moving;
+        nodes_[0].right = trunkRoot_;
+        for (int k = 0; k < 3; ++k)
+        {
+            nodes_[0].minimum[k] = std::min(nodes_[moving].minimum[k], nodes_[trunkRoot_].minimum[k]);
+            nodes_[0].maximum[k] = std::max(nodes_[moving].maximum[k], nodes_[trunkRoot_].maximum[k]);
+        }
     }
     uint32_t PickMesh::Build(uint32_t first, uint32_t count)
     {
@@ -271,13 +290,40 @@ namespace render::detail
     // Opt-in for broadleaf assets with ordered, closed 16-triangle fans.
     // Keep the raised centre and four rim extrema. Each corner still follows
     // its original skin weights. Never substitute this mesh for picking.
-    std::shared_ptr<PickMesh> PickMesh::LeafShadowProxy(std::shared_ptr<const ModelData> pose)
+    std::shared_ptr<PickMesh> PickMesh::LeafShadowProxy(
+      std::shared_ptr<const ModelData> pose, const std::vector<SkinInput>* skin)
     {
         const auto& v = pose->vertices;
         auto same = [&](size_t a, size_t b) {
             return std::equal(v[a].position, v[a].position + 4, v[b].position);
         };
-        std::vector<uint32_t> map;
+        std::vector<uint32_t> map, trunk;
+        // A mixed primitive stream can contain non-triangles omitted by PickMesh.
+        // Keep its original refit ordering rather than using a dense suffix.
+        if (skin)
+            for (size_t i = 0; i < v.size(); i += 3)
+                if (v[i].uv1[2] != 0)
+                {
+                    skin = nullptr;
+                    break;
+                }
+        // Only rigid root-bound triangles with no positional morph can be
+        // reused while the root stays fixed. Keep blended branch seams live.
+        auto rigid = [&](size_t i) {
+            const auto& input = skin->at(i);
+            for (int j = 0; j < 4; ++j)
+                if (input.weights[j] != 0 && input.joints[j] != 0)
+                    return false;
+            if (input.normal[3] > 0)
+            {
+                const size_t first = size_t(input.normal[3]) - 1;
+                const auto count = skin->at(first).joints[2];
+                for (size_t j = 0; j < count; ++j)
+                    if (skin->at(first + j).position != std::array<float, 4>{})
+                        return false;
+            }
+            return true;
+        };
         for (size_t i = 0; i < v.size();)
         {
             bool fan = i + 48 <= v.size() && v[i].uv1[2] == 0;
@@ -293,22 +339,25 @@ namespace render::detail
             }
             else
             {
-                map.insert(map.end(), {base, base + 1, base + 2});
+                auto& dest = skin && rigid(i) && rigid(i + 1) && rigid(i + 2) ? trunk : map;
+                dest.insert(dest.end(), {base, base + 1, base + 2});
                 i += 3;
             }
         }
-        if (map.size() == v.size())
+        if (map.size() + trunk.size() == v.size())
             return std::make_shared<PickMesh>(pose, true);
+        map.insert(map.end(), trunk.begin(), trunk.end());
         auto proxy = std::make_shared<ModelData>();
         proxy->vertices.reserve(map.size());
         for (auto index : map)
             proxy->vertices.push_back(v[index]);
-        auto result = std::make_shared<PickMesh>(proxy, true);
+        auto result = std::make_shared<PickMesh>(proxy, true, uint32_t(trunk.size() / 3));
         result->shadowVertices_ = std::move(map);
         return result;
     }
 
-    std::vector<uint32_t> PickMesh::ShadowRefitOrder(std::vector<uint32_t>& levelSizes) const
+    std::vector<uint32_t> PickMesh::ShadowRefitOrder(
+      std::vector<uint32_t>& levelSizes, std::vector<uint32_t>* dynamicLevels) const
     {
         // The first dispatch skins triangles in BVH order. Later dispatches need
         // every child to be complete before its parent reads the updated bounds.
@@ -324,12 +373,16 @@ namespace render::detail
             order = triangles_;
         order.reserve(order.size() + nodes_.size());
         levelSizes.clear();
+        if (dynamicLevels)
+            dynamicLevels->clear();
         if (nodes_.empty())
             return order;
         std::vector<uint32_t> level{0}, next;
         while (!level.empty())
         {
             levelSizes.push_back(uint32_t(level.size()));
+            if (dynamicLevels && trunkRoot_)
+                dynamicLevels->push_back(uint32_t(std::lower_bound(level.begin(), level.end(), trunkRoot_) - level.begin()));
             order.insert(order.end(), level.begin(), level.end());
             next.clear();
             for (auto i : level)

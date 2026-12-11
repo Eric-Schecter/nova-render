@@ -63,6 +63,7 @@ namespace render::detail
             mutable std::shared_ptr<const ModelData> query;
             mutable std::shared_ptr<PickMesh>        queryPick;
             mutable std::shared_ptr<const PickMesh>  poseTopology, shadowProxy;
+            mutable bool                             splitTrunk = false;
             std::weak_ptr<const ModelData>           source;
         };
         std::map<std::string, Player>    players;

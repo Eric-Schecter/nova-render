@@ -674,8 +674,13 @@ namespace render::detail
                 {
                     const auto& player = players.at(instance.id);
                     const bool proxy = std::getenv("NOVA_METAL_LEAF_PROXY") != nullptr;
-                    if (proxy && !player.shadowProxy)
-                        player.shadowProxy = PickMesh::LeafShadowProxy(PoseGeometry(instance.id));
+                    const bool split = proxy && std::getenv("NOVA_METAL_SPLIT_TRUNK");
+                    if (proxy && (!player.shadowProxy || player.splitTrunk != split))
+                    {
+                        player.shadowProxy = PickMesh::LeafShadowProxy(
+                          PoseGeometry(instance.id), split ? &mesh.data->skinInputs : nullptr);
+                        player.splitTrunk = split;
+                    }
                     if (!proxy && !player.poseTopology)
                         PosedPicking(instance.id);
                     refits->push_back({proxy ? player.shadowProxy : player.poseTopology, index - 1, mesh.first, player.paletteOffset, materialOffset});

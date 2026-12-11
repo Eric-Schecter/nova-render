@@ -1,7 +1,8 @@
 struct RefitCache
 {
     std::weak_ptr<const PickMesh> topology;
-    std::vector<uint32_t> levels;
+    std::vector<uint32_t> levels, dynamicLevels;
+    JointMatrix lastRoot{};
     id<MTLBuffer> order = nil;
     uint32_t root = 0;
     float materialOffset = 0;
@@ -61,7 +62,9 @@ void EncodeShadowRefit(id<MTLCommandBuffer> command)
         auto& cache = refitCache[i];
         const auto nodes = job.topology->ShadowNodeCount();
         const auto triangles = uint32_t(job.topology->ShadowTriangleCount());
-        if (cache.topology.lock() != job.topology || cache.root != root || cache.materialOffset != job.materialOffset)
+        const bool rebuild = cache.topology.lock() != job.topology || cache.root != root
+                             || cache.materialOffset != job.materialOffset;
+        if (rebuild)
         {
             std::vector<InstanceData> initial;
             // Choose an order once per topology. A moving light can change its
@@ -76,7 +79,7 @@ void EncodeShadowRefit(id<MTLCommandBuffer> command)
             }
             job.topology->AppendShadowRecords(initial, 0, job.materialOffset, localLight);
             std::memcpy(records + root, initial.data(), initial.size() * sizeof(InstanceData));
-            auto order = job.topology->ShadowRefitOrder(cache.levels);
+            auto order = job.topology->ShadowRefitOrder(cache.levels, &cache.dynamicLevels);
             cache.order = [device newBufferWithBytes:order.data() length:order.size() * sizeof(uint32_t)
                                              options:MTLResourceStorageModeShared];
             if (!cache.order)
@@ -100,13 +103,20 @@ void EncodeShadowRefit(id<MTLCommandBuffer> command)
                     threadsPerThreadgroup:MTLSizeMake(64, 1, 1)];
         };
         const bool remap = job.topology->HasShadowRemap();
-        dispatch(0, triangles, remap ? 2 : 1);
+        const auto trunk = job.topology->TrunkTriangles();
+        const auto& joint = model->jointMatrices.at(job.paletteOffset);
+        const bool reuse = trunk && !rebuild && cache.lastRoot == joint;
+        cache.lastRoot = joint;
+        dispatch(0, reuse ? triangles - trunk : triangles, remap ? 2 : 1);
         uint32_t end = triangles * (remap ? 3 : 1) + nodes;
-        for (auto it = cache.levels.rbegin(); it != cache.levels.rend(); ++it)
+        for (size_t level = cache.levels.size(); level-- > 0;)
         {
+            end -= cache.levels[level];
+            const auto count = reuse ? cache.dynamicLevels[level] : cache.levels[level];
+            if (!count)
+                continue;
             [encoder memoryBarrierWithScope:MTLBarrierScopeBuffers];
-            end -= *it;
-            dispatch(end, *it, 0);
+            dispatch(end, count, 0);
         }
         [encoder endEncoding];
         root += triangles + nodes;
