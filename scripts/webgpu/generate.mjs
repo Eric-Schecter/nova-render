@@ -167,6 +167,9 @@ for (const [name, vertexEntry, fragmentEntry] of [
   ['model-deferred-half', 'SkyVSMain', 'DeferredPSMain'],
   ['model-hybrid-ao', 'SkyVSMain', 'HybridAOPSMain'],
   ['model-hybrid-reflection', 'SkyVSMain', 'HybridReflectionPSMain'],
+  // Raster never enables Hybrid blue noise. Exclude the indexed rank table
+  // at compile time, even for the full-resolution diagnostic replay.
+  ['model-raster-shadow', 'SkyVSMain', 'HybridShadowPSMain'],
   ['model-hybrid-shadow', 'SkyVSMain', 'HybridShadowPSMain'],
   ['model-hybrid-shadow-compact', 'SkyVSMain', 'HybridShadowPSMain'],
   ['sky-aa', 'SkyVSMain', 'SkyPSMain'],
@@ -193,7 +196,7 @@ for (const [name, vertexEntry, fragmentEntry] of [
     model: true,
     vertexEntry,
     fragmentEntry,
-    optimizeModel: name.startsWith('model-hybrid-') || name.startsWith('model-deferred'),
+    optimizeModel: name === 'model-raster-shadow' || name.startsWith('model-hybrid-') || name.startsWith('model-deferred'),
   })
   if (['model-aa', 'model-oit', 'model-deferred', 'model-deferred-half', 'model-hybrid-reflection'].includes(name)) {
     await writeRasterPass(name + '-no-sheen', disableSheen + shaderSource, {

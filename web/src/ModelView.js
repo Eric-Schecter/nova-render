@@ -668,8 +668,8 @@ export async function createModelView(device, context, url, shaderURL, suppliedD
           require('oit', materialShader('model-oit'), false, 1, false, true, false, false, true)
         if (rasterShadow)
           require(
-            halfShadows ? 'halfShadow' : 'hybridShadow',
-            'model-hybrid-shadow',
+            halfShadows ? 'halfShadow' : hybrid ? 'hybridShadow' : 'shadowReplay',
+            hybrid ? 'model-hybrid-shadow' : 'model-raster-shadow',
             false, 1, false, true, false, false, false, true, false, false, false, halfShadows,
           )
         if (programs.has(-11))
@@ -886,7 +886,7 @@ export async function createModelView(device, context, url, shaderURL, suppliedD
                   : program === -7
                     ? currentScene[79] === 2
                       ? aaPipelines.halfShadow
-                      : aaPipelines.hybridShadow
+                      : hybrid ? aaPipelines.hybridShadow : aaPipelines.shadowReplay
                     : probeEnabled
                       ? half
                         ? probeDeferredHalf
