@@ -46,7 +46,8 @@ namespace render::detail
           const SceneOutlines*          outlines = nullptr,
           bool                          solidBackground = true,
           bool                          halfRasterShadows = false,
-          bool                          presentOnGPU = false)
+          bool                          presentOnGPU = false,
+          bool                          temporalRaster = false)
         {
             auto settings     = requestedSettings;
             auto postSettings = requestedPost;
@@ -127,7 +128,7 @@ namespace render::detail
                                          && !hybridDebug && modelSettings.view == GBufferView::Final;
             if (deferred)
             {
-                if (denoiseReflections || temporalShadows || halfAO)
+                if (denoiseReflections || temporalShadows || halfAO || temporalRaster)
                     add(-2, AARawMotion);
                 add(-4, AAModelBase);
                 if (hybrid || halfRasterShadows)
@@ -314,16 +315,22 @@ namespace render::detail
                     trace->sources[8] = AAModelClearcoat;
                     trace->sources[10] = AAModelSpecularMap;
                     trace->sources[11] = AAModelFilmMap;
-
-                    const int currentAO = frames % 2 ? AAAOHistoryB : AAAOHistoryA;
-                    auto* resolve = add(30, currentAO);
-                    resolve->sources[0] = AAHybridAO;
+                }
+                // AO and raster shadows are mutually exclusive scalar visibility
+                // signals. Share the half-size motion/normal/depth history.
+                if (halfAO || temporalRaster)
+                {
+                    const int raw = temporalRaster ? AACompactShadow0 : AAHybridAO;
+                    const int currentVisibility = frames % 2 ? AAAOHistoryB : AAAOHistoryA;
+                    auto* resolve = add(30, currentVisibility);
+                    resolve->sources[0] = raw;
                     resolve->sources[1] = AAModelNormal;
                     resolve->sources[3] = frames % 2 ? AAAOHistoryA : AAAOHistoryB;
                     resolve->sources[4] = AARawMotion;
                     resolve->sources[5] = AAAOPreviousGuide;
                     resolve->sources[6] = AAModelPosition;
                     resolve->uniforms[2][3] = 1;
+                    resolve->uniforms[4][1] = temporalRaster ? 1.f : 0.f;
 
                     auto* guide = add(30, AAAOPreviousGuide);
                     guide->sources[1] = AAModelNormal;
@@ -333,13 +340,15 @@ namespace render::detail
 
                     // The raw trace texture is dead after reprojection. Reuse it
                     // for display-only filtering, keeping the history unblurred.
-                    auto* spatial = add(30, AAHybridAO);
-                    spatial->sources[0] = currentAO;
+                    auto* spatial = add(30, raw);
+                    spatial->sources[0] = currentVisibility;
                     spatial->sources[1] = AAModelNormal;
                     spatial->sources[4] = AARawMotion;
                     spatial->sources[6] = AAModelPosition;
                     spatial->uniforms[2][3] = 4;
-
+                }
+                if (halfAO)
+                {
                     auto* composite = add(30, AAAOCombinedPosition);
                     composite->sources[0] = AAHybridAO;
                     composite->sources[1] = AAModelNormal;

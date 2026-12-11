@@ -294,6 +294,27 @@ int main(int argc, char** argv)
         if (std::count(halfPose.pixels.begin(), halfPose.pixels.end(), 255) < 40
             || Difference(shadowBind, halfPose) <= Difference(shadowPose, halfPose))
             throw std::runtime_error("Guided shadow lost the animated pose");
+        shadowScene[0].castShadow = true;
+        backend->SetScene(sources, shadowScene);
+        const auto originalShadows = shadows;
+        shadows.temporalReconstruction = true;
+        shadows.softness = 3;
+        for (unsigned samples : {1u, 2u})
+        {
+            shadows.samples = samples;
+            backend->SetShadows(shadows);
+            const auto label = "shadow-pose-half-temporal-" + std::to_string(samples);
+            const float start = clips[1].duration * .4f;
+            backend->SetSceneAnimation("b", {1, start, 1, false, true});
+            const auto first = draw(label);
+            backend->SetSceneAnimation("b", {1, start + .033f, 1, false, true});
+            const auto next = draw(label + "-next");
+            backend->SetSceneAnimation("b", {1, start, 1, false, true});
+            const auto rewind = draw(label + "-rewind");
+            if (Difference(first, next) == 0 || Difference(first, rewind) > .05)
+                throw std::runtime_error("Temporal shadow animation or rewind mismatch");
+        }
+        shadows = originalShadows;
         shadows.halfResolution = false;
         backend->SetShadows(shadows);
         backend->LoadModel(detail::LoadGLB(assets / "SkinningRobot/SkinningRobot.glb"));

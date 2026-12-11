@@ -458,7 +458,7 @@ namespace render::detail
             globals.world[13]    = hybrid.mirrorReflections ? 1.f : 0.f;
             globals.world[14]    = hybrid.probeSkyLighting && hybrid.probeRoughReflections ? 1.f : 0.f;
             globals.world[15]    = float((hybrid.blueNoiseAO ? 1u : 0u)
-                                          | (hybrid.blueNoiseShadows ? 2u : 0u)
+                                          | ((hybrid.blueNoiseShadows || TemporalRasterShadows()) ? 2u : 0u)
                                           | (hybrid.blueNoiseReflections ? 4u : 0u)
                                           | (hybrid.screenSpaceReflections ? 8u : 0u)
                                           | (hybrid.separateSpecularOcclusion ? 16u : 0u));
@@ -542,6 +542,14 @@ namespace render::detail
             ApplySceneOutlines();
         }
         SceneShadowSettings shadowSettings;
+        bool TemporalRasterShadows() const
+        {
+            return mode == RenderMode::Raster && scene.active && shadowSettings.enabled
+                   && shadowSettings.halfResolution && shadowSettings.temporalReconstruction
+                   && !lightCollectionActive && lighting == LightingMode::PBR && !aaTriangle
+                   && rasterSettings.method != AAMethod::MSAA && rasterSettings.method != AAMethod::TAA
+                   && modelRaster.view == GBufferView::Final;
+        }
         void                SetShadows(const SceneShadowSettings& value)
         {
             if (
@@ -620,9 +628,11 @@ namespace render::detail
         }
         void SetSceneAnimation(const std::string& id, const AnimationState& value)
         {
+            const auto old = scene.Animation(id);
             scene.SetAnimation(id, value);
             RebuildRasterInstances();
-            rasterAA.Reset();
+            if (!TemporalRasterShadows() || old.clip != value.clip || value.time < old.time || value.time - old.time > .25f)
+                rasterAA.Reset();
         }
         AnimationCapabilities GetAnimationCapabilities() const
         {
@@ -1048,7 +1058,9 @@ namespace render::detail
                   mode == RenderMode::Hybrid && hybrid.ambientOcclusion && hybrid.halfResolutionAO
                     && hybrid.view == HybridView::Final && modelRaster.view == GBufferView::Final ? -frame : 0.f;
                 rasterAA.current.irradiance[5][3] =
-                  hybrid.view == HybridView::Shadows ? float(hybrid.shadowLight + 1) : (temporalShadows ? -frame : 0.f);
+                  mode == RenderMode::Hybrid && hybrid.view == HybridView::Shadows
+                    ? float(hybrid.shadowLight + 1)
+                    : ((temporalShadows || TemporalRasterShadows()) ? -frame : 0.f);
                 rasterAA.current.irradiance[6][3] =
                   mode == RenderMode::Hybrid && hybrid.temporalReconstruction ? frame : 0.f;
                 // Negative frame indices rotate reflection rays only.
@@ -1081,7 +1093,8 @@ namespace render::detail
                   HasSceneOutlines() ? &sceneOutlines : nullptr,
                   !(environment && environmentSettings.showBackground) && !viewportGrid.enabled,
                   halfShadows,
-                  halfShadows && presentHalfShadows);
+                  halfShadows && presentHalfShadows,
+                  TemporalRasterShadows());
                 rasterAA.previousJoints = model->jointMatrices;
                 return &image;
             }

@@ -3073,7 +3073,7 @@ float4 MotionPSMain(MotionOut input, bool face : SV_IsFrontFace)
         discard;
     float2 current = input.current.xy / input.current.w * float2(.5, -.5) + .5,
            old     = input.previous.xy / input.previous.w * float2(.5, -.5) + .5;
-    if (irradiance[1].w > .5)
+    if (irradiance[1].w > .5 || (irradiance[4].w > 1.5 && irradiance[5].w < 0))
         return float4(old - current, log2(max(1e-20, input.previousDepth)), input.identity);
     return float4(old - current, input.current.w / 16, .125);
 }

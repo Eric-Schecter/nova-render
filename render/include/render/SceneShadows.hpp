@@ -11,5 +11,8 @@ namespace render
         float    bias     = .002f;
         // PBR scene rasterization uses guided deferred shadows when compatible.
         bool     halfResolution = false;
+        // Reproject compact visibility for the single directional light.
+        // Requires half resolution and a non-MSAA, non-TAA raster pass.
+        bool     temporalReconstruction = false;
     };
 } // namespace render

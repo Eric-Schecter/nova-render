@@ -452,7 +452,25 @@ float4 hybridAOResolve(int2 pixel)
     if (mass < .2)
         return current;
     age /= mass;
-    return float4(lerp(current.x, weighted / mass, min(.85, age / (age + 1))), 0, 0, min(age + 1, 16));
+    float history = weighted / mass;
+    float limit = .85;
+    if (aa[4].y > .5)
+    {
+        // A moving caster can change visibility on a stationary receiver.
+        // Reject obsolete shadows where the current cross agrees on a change.
+        float low = current.x, high = current.x;
+        [unroll] for (int k = 0; k < 4; ++k)
+        {
+            int2 axis = k < 2 ? int2(1, 0) : int2(0, 1);
+            int2 tap = clamp(pixel + ((k & 1) ? axis : -axis), int2(1, 1), last);
+            float sampleValue = colorTex.Load(int3(tap, 0)).x;
+            low = min(low, sampleValue);
+            high = max(high, sampleValue);
+        }
+        history = clamp(history, low - .08, high + .08);
+        limit = lerp(.78, .35, saturate(length(motion.xy * extent) * .25));
+    }
+    return float4(lerp(current.x, history, min(limit, age / (age + 1))), 0, 0, min(age + 1, 16));
 }
 
 float4 reflectionAtrous(int2 pixel, int2 last, float4 current, float4 depth, float4 coat,
