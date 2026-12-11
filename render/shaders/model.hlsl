@@ -192,12 +192,15 @@ bool shadowBox(float3 low, float3 high, float3 origin, float3 inverseDirection, 
     float3 pad = 1e-5 * max(1, max(abs(low), abs(high)));
     float3 lower = low - pad - origin, upper = high + pad - origin;
     bool3 outside = max(lower, -upper) > 0;
-    if ((parallel.x && outside.x) || (parallel.y && outside.y) || (parallel.z && outside.z))
-        return false;
+    // Parallel slabs contribute [0, maxDistance] inside and an empty
+    // interval outside. Avoid three short-circuit branches per BVH node.
+    float3 parallelFar = float3(outside.x ? -1 : maxDistance, outside.y ? -1 : maxDistance,
+                                outside.z ? -1 : maxDistance);
     float3 a = lower * inverseDirection, b = upper * inverseDirection;
     float3 nearT = min(a, b), farT = max(a, b);
     nearT = float3(parallel.x ? 0 : nearT.x, parallel.y ? 0 : nearT.y, parallel.z ? 0 : nearT.z);
-    farT = float3(parallel.x ? maxDistance : farT.x, parallel.y ? maxDistance : farT.y, parallel.z ? maxDistance : farT.z);
+    farT = float3(parallel.x ? parallelFar.x : farT.x, parallel.y ? parallelFar.y : farT.y,
+                  parallel.z ? parallelFar.z : farT.z);
     return max(0, max(nearT.x, max(nearT.y, nearT.z))) <= min(maxDistance, min(farT.x, min(farT.y, farT.z)));
 }
 bool shadowBox(float3 low, float3 high, float3 origin, float3 direction, float maxDistance)
@@ -220,12 +223,12 @@ bool intersectSceneTriangle(InstanceData tri, float3 origin, float3 direction, f
     float  inverse = 1 / determinant;
     float3 delta   = origin - a;
     float  u       = dot(delta, p) * inverse;
-    if (u < 0 || u > 1)
+    if (any(bool2(u < 0, u > 1)))
         return false;
     float3 q        = cross(delta, e);
     float  v        = dot(direction, q) * inverse;
     distance        = dot(f, q) * inverse;
-    if (!(v >= 0 && u + v <= 1 && distance > 1e-5 && distance < maxDistance))
+    if (!all(bool4(v >= 0, u + v <= 1, distance > 1e-5, distance < maxDistance)))
         return false;
     InstanceData material = loadInstance(materialBase + uint(tri.emissive.w));
     uint         flags = uint(material.emissive.w), mode = flags & 3;
