@@ -220,7 +220,7 @@ namespace render::detail
                 const auto sceneWidth = rectangle.width, sceneHeight = rectangle.height;
                 if (!sceneWidth || !sceneHeight)
                     return FrameResult::Skipped;
-                const auto* path     = DrawPathFrame(sceneWidth, sceneHeight);
+                const auto* path     = DrawPathFrame(sceneWidth, sceneHeight, true);
                 const bool  gpuFrame = path && path->pixels.empty() && rasterAA.lastGPUFrame;
                 if (path && !gpuFrame)
                     UploadPathImage(*path);

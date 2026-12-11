@@ -1008,7 +1008,7 @@ namespace render::detail
         PathSession                      pathSession;
         GraphicsAPI                      pathAPI = GraphicsAPI::Auto;
         RendererConfig                   pathConfig;
-        const ModelImage*                DrawPathFrame(uint32_t width, uint32_t height)
+        const ModelImage*                DrawPathFrame(uint32_t width, uint32_t height, bool presentHalfShadows = false)
         {
             if (presentedImage)
                 return &*presentedImage;
@@ -1080,7 +1080,8 @@ namespace render::detail
                   lightCollectionActive ? lights.size() : 1,
                   HasSceneOutlines() ? &sceneOutlines : nullptr,
                   !(environment && environmentSettings.showBackground) && !viewportGrid.enabled,
-                  halfShadows);
+                  halfShadows,
+                  halfShadows && presentHalfShadows);
                 rasterAA.previousJoints = model->jointMatrices;
                 return &image;
             }

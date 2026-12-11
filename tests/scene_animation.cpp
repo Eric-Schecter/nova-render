@@ -67,6 +67,12 @@ int main(int argc, char** argv)
             if (backend->ValidationErrorCount())
                 throw std::runtime_error("GPU validation errors");
             auto image = backend->GetRasterAAImage();
+            if (api == "metal" && name.find("shadow-pose-half") == 0)
+            {
+                if (!image.pixels.empty() || !backend->RasterGPUOutput())
+                    throw std::runtime_error("Half shadows need GPU presentation");
+                image = backend->CaptureRasterFrame();
+            }
             if (image.pixels.empty())
                 throw std::runtime_error("Empty image");
             stbi_write_png(

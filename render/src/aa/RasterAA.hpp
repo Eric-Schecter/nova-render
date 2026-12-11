@@ -45,7 +45,8 @@ namespace render::detail
           size_t                        shadowLightCount = 0,
           const SceneOutlines*          outlines = nullptr,
           bool                          solidBackground = true,
-          bool                          halfRasterShadows = false)
+          bool                          halfRasterShadows = false,
+          bool                          presentOnGPU = false)
         {
             auto settings     = requestedSettings;
             auto postSettings = requestedPost;
@@ -490,8 +491,9 @@ namespace render::detail
             if (settings.split)
                 p->sources[3] = post.baseline;
             device->Resize(w, h, settings.method == AAMethod::SSAA);
-            lastGPUFrame = gpuPresentation;
-            image        = device->Draw(passes, !gpuPresentation);
+            // A per-frame request must not change presentation for subsequent raster modes.
+            lastGPUFrame = gpuPresentation || presentOnGPU;
+            image        = device->Draw(passes, !lastGPUFrame);
             lastJitter = jitter;
             previous   = current;
             frames++;
