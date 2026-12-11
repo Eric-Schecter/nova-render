@@ -306,7 +306,7 @@ float shadowSamplePhase()
     // The shadow diagnostic uses positive light indices. A negative value supplies a shadow-only frame index.
     return max(0, max(irradiance[6].w, -irradiance[5].w) - 1);
 }
-float sceneVisibility(float3 position, float3 normal, float3 light, float softness, float2 blue = -1)
+float sceneVisibility(float3 position, float3 normal, float3 light, float softness, float2 blue = -1, uint extra = 0)
 {
     if (irradiance[3].w < .5)
         return 1;
@@ -318,6 +318,7 @@ float sceneVisibility(float3 position, float3 normal, float3 light, float softne
     float3 axis    = abs(light.y) < .99 ? float3(0, 1, 0) : float3(1, 0, 0);
     float3 tangent = normalize(cross(light, axis)), bitangent = cross(light, tangent);
     uint   count   = softness < .0001 ? 1 : uint(irradiance[1].w > .5 ? irradiance[2].w : settings.emissive.w);
+    count += extra;
     float3 origin = position + normalize(normal) * settings.uv.x;
     if (count == 1 && blue.x < 0)
         return sceneOccluded(header, origin, light, 1e30) ? 0 : 1;
@@ -1696,7 +1697,38 @@ HybridShadowTargets traceHybridShadow(SkyOut input, int3 pixel)
             }
         }
         else
-            visibility[0] = sceneVisibility(position, normal, lightDirection.xyz, globals.emissive.z, blue);
+        {
+            uint extra = 0;
+#if defined(NOVA_COMPACT_SHADOWS)
+            if (irradiance[4].w > 2.5 && globals.emissive.z > .0001)
+            {
+                // Only reuse stationary receivers. Refresh a quarter of the
+                // stable tiles each frame to detect moving off-screen casters.
+                int3 low = int3((pixel.xy - 1) / 2 + 1, 0);
+                float4 motion = hybridShadow2.Load(pixel);
+                float4 old = hybridShadow1.Load(low);
+                float4 history = hybridShadow0.Load(low);
+                uint width, height;
+                gBase.GetDimensions(width, height);
+                float2 velocity = motion.xy * float2(width - 2, height - 2);
+                bool stable = motion.w >= .5 && abs(old.w - motion.w) < .25
+                              && abs(old.z - motion.z) < .012 && dot(normal, octDecode(old.xy)) > .97
+                              && dot(velocity, velocity) < .0625 && history.w >= 3
+                              && min(history.x, 1 - history.x) < .015;
+                uint2 tile = uint2(low.xy - 1) / 4;
+                uint phase = (tile.x + 2 * tile.y + uint(shadowSamplePhase())) & 3;
+                if (stable && phase != 0)
+                {
+                    output.slots0 = float4(history.x, 0, 1, 1);
+                    output.slots1 = output.slots2 = output.slots3 = 1;
+                    return output;
+                }
+                extra = !stable && (dot(velocity, velocity) > .25 || abs(old.z - motion.z) > .025
+                                    || abs(old.w - motion.w) > .25) ? 1 : 0;
+            }
+#endif
+            visibility[0] = sceneVisibility(position, normal, lightDirection.xyz, globals.emissive.z, blue, extra);
+        }
     }
     output.slots0 = float4(visibility[0], visibility[1], visibility[2], visibility[3]);
     output.slots1 = float4(visibility[4], visibility[5], visibility[6], visibility[7]);

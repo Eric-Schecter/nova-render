@@ -14,5 +14,7 @@ namespace render
         // Reproject compact visibility for the single directional light.
         // Requires half resolution and a non-MSAA, non-TAA raster pass.
         bool     temporalReconstruction = false;
+        // Vary the ray budget for single-sample temporal directional shadows.
+        bool     adaptiveSampling = false;
     };
 } // namespace render

@@ -299,16 +299,23 @@ int main(int argc, char** argv)
         const auto originalShadows = shadows;
         shadows.temporalReconstruction = true;
         shadows.softness = 3;
-        for (unsigned samples : {1u, 2u})
+        for (unsigned mode : {1u, 2u, 3u})
         {
-            shadows.samples = samples;
+            shadows.adaptiveSampling = mode == 3;
+            shadows.samples = shadows.adaptiveSampling ? 1u : mode;
             backend->SetShadows(shadows);
-            const auto label = "shadow-pose-half-temporal-" + std::to_string(samples);
+            const auto label = "shadow-pose-half-temporal-" + std::to_string(mode);
             const float start = clips[1].duration * .4f;
             backend->SetSceneAnimation("b", {1, start, 1, false, true});
             const auto first = draw(label);
             backend->SetSceneAnimation("b", {1, start + .033f, 1, false, true});
             const auto next = draw(label + "-next");
+            if (shadows.adaptiveSampling)
+                for (int step = 2; step <= 6; ++step)
+                {
+                    backend->SetSceneAnimation("b", {1, start + .033f * step, 1, false, true});
+                    draw(label + "-history-" + std::to_string(step));
+                }
             backend->SetSceneAnimation("b", {1, start, 1, false, true});
             const auto rewind = draw(label + "-rewind");
             if (Difference(first, next) == 0 || Difference(first, rewind) > .05)

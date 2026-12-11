@@ -456,6 +456,9 @@ float4 hybridAOResolve(int2 pixel)
     float limit = .85;
     if (aa[4].y > 1.5)
     {
+        // A reused texel is not a new observation. Preserve its confidence.
+        if (current.y < .5)
+            return float4(current.x, 0, 0, age);
         // Single-ray visibility is Bernoulli. Estimate its variance on the
         // receiver, excluding unrelated leaves across depth and normal edges.
         float sum = current.x, count = 1;

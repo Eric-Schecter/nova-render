@@ -47,7 +47,8 @@ namespace render::detail
           bool                          solidBackground = true,
           bool                          halfRasterShadows = false,
           bool                          presentOnGPU = false,
-          uint32_t                      temporalShadowSamples = 0)
+          uint32_t                      temporalShadowSamples = 0,
+          bool                          adaptiveSampling = false)
         {
             auto settings     = requestedSettings;
             auto postSettings = requestedPost;
@@ -145,6 +146,15 @@ namespace render::detail
                     if (halfHybridShadows || halfRasterShadows)
                     {
                         auto* coarse = addShadows(-11, AACompactShadow0);
+                        if (adaptiveSampling && temporalShadowSamples == 1 && frames)
+                        {
+                            // The compact trace precedes the guide update. Read the
+                            // previous visibility and guide, never this frame's output.
+                            current.irradiance[4][3] = 3.f;
+                            coarse->sources[4] = frames % 2 ? AAAOHistoryA : AAAOHistoryB;
+                            coarse->sources[5] = AAAOPreviousGuide;
+                            coarse->sources[6] = AARawMotion;
+                        }
                         coarse->uniforms[1][0] *= .5f;
                         coarse->uniforms[1][1] *= .5f;
                     }
