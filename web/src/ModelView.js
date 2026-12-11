@@ -44,6 +44,29 @@ export async function createModelView(device, context, url, shaderURL, suppliedD
   const hasSheen = data.materials?.some((material) => material.sheenColorFactor?.some((value) => value > 0))
   // Keep the inactive sheen lobe out of all lighting shaders, including the ray-hit paths.
   const materialShader = (name) => (hasSheen ? name : name + '-no-sheen')
+  // Material edits create a new model view. Instance transforms and animation
+  // can change without invalidating these vertex ranges.
+  const transparentRanges = new Map()
+  function drawTransparent(pass, firstVertex, vertexCount, firstInstance, instanceCount) {
+    if (data.hasTransmission) {
+      // Transmission is also encoded per vertex on imported models.
+      pass.draw(vertexCount, instanceCount, firstVertex, firstInstance)
+      return
+    }
+    let ranges = transparentRanges.get(firstVertex)
+    if (!ranges) {
+      ranges = []
+      for (let vertex = firstVertex; vertex < firstVertex + vertexCount; vertex += 3) {
+        const slot = data.vertices[vertex * modelVertexFloats + 3] - 1
+        if (data.materials[slot]?.alphaMode !== 'BLEND') continue
+        const previous = ranges.at(-1)
+        if (previous && previous.first + previous.count === vertex) previous.count += 3
+        else ranges.push({ first: vertex, count: 3 })
+      }
+      transparentRanges.set(firstVertex, ranges)
+    }
+    for (const range of ranges) pass.draw(range.count, instanceCount, range.first, firstInstance)
+  }
   let instanceBuffer,
     sceneDraws = null,
     rasterGlobals = 0,
@@ -907,11 +930,14 @@ export async function createModelView(device, context, url, shaderURL, suppliedD
               if (outlineGroup) {
                 for (let i = draw.firstInstance; i < draw.firstInstance + draw.instanceCount; ++i)
                   if (outlineMarks.get(i) === outlineGroup) pass.draw(draw.vertexCount, 1, draw.firstVertex, i)
+              } else if (oit && draw.instanceCount) {
+                drawTransparent(pass, draw.firstVertex, draw.vertexCount, draw.firstInstance, draw.instanceCount)
               } else if (draw.instanceCount) {
                 pass.draw(draw.vertexCount, draw.instanceCount, draw.firstVertex, draw.firstInstance)
               }
             }
-          } else pass.draw(data.vertices.length / modelVertexFloats)
+          } else if (oit) drawTransparent(pass, 0, data.vertices.length / modelVertexFloats, 0, 1)
+          else pass.draw(data.vertices.length / modelVertexFloats)
         }
       },
       finishAA() {

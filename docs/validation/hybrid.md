@@ -330,3 +330,13 @@ node scripts/webgpu/check-hybrid-showroom.mjs \
 The WebGPU fixture measured 81.9 → 75.0 ms still and 86.0 → 73.6 ms moving, with zero pixel difference in both captures.
 
 The 1800 × 1120 native Metal moving capture was pixel-identical in both test orders. The Metal renderer did not gain speed on this fixture. Fixed-camera medians were 73.4 → 75.0 ms and 72.1 → 79.7 ms, while moving medians were 89.1 → 92.1 ms and 94.1 → 94.3 ms. Metal and Vulkan passed the Hybrid and scene-render regressions.
+
+### WebGPU transparent draws with four-sample BVH shadows
+
+Sponza angle 2 uses 25 material slots. Three use alpha blending, spanning two contiguous vertex ranges. The Web model rasterizer caches those ranges and submits 34,940 of the scene's 262,267 triangles to weighted transparency. Imported transmission can vary per vertex, so views containing transmission keep their full eligible draw ranges.
+
+On Apple M4 in desktop Chrome at 640 × 360, both sides used full-resolution four-sample BVH shadows, the same shadow filtering, AO, reflections, DDGI and exposure. Each run warmed up for 48 frames, then moved the camera laterally by 0.72 units over 48 frames. Baseline / optimized / optimized / baseline runs gave synchronized-frame medians of 120.5 / 92.3 / 63.2 / 138.2 ms. Chrome presented-interval P95 was 133.3 / 100.0 / 366.7 / 433.3 ms respectively. Long stalls affected the second pair. Neither optimized run met a 33.3 ms presentation budget.
+
+The endpoint and a separately captured 16-frame camera sequence matched the unoptimized renderer pixel for pixel. Local captures are in `build/validation/sponza-reference/bvh-oit-pair.png` and `bvh-oit-motion.mp4`.
+
+Isolated GPU timestamps across 12 moving frames measured 52.26 → 24.67 ms median in transparent accumulation. Both single-model and scene loading were checked by switching one slot from opaque to blended and back. The blended state changed 26,832 pixels and restoring opaque reproduced the original image exactly. All three states and the Khronos TransmissionTest render matched the baseline.
