@@ -46,7 +46,7 @@ size_t RefitRecordCount() const
 
 void EncodeShadowRefit(id<MTLCommandBuffer> command)
 {
-    if (shadowRefits.empty())
+    if (shadowRefits.empty() || shadowRefits.front().topology->MapOnly())
         return;
     if (!refitPipeline)
     {
@@ -161,7 +161,8 @@ struct CanopyProjection
 {
     glm::vec4 x{}, y{}, z{};
     glm::mat4 world{1.f};
-    bool pcss = false;
+    glm::uvec4 skin{};
+    float filter = 0;
 } canopy;
 
 void EncodeCanopyMap(id<MTLCommandBuffer> command)
@@ -172,7 +173,27 @@ void EncodeCanopyMap(id<MTLCommandBuffer> command)
         || !shadowRefits[0].topology->HasShadowRemap())
         return;
     const auto& job = shadowRefits[0];
-    const auto& cache = refitCache[0];
+    auto& cache = refitCache[0];
+    const bool direct = job.topology->MapOnly();
+    if (direct && cache.topology.lock() != job.topology)
+    {
+        const auto& indices = job.topology->ShadowIndices();
+        const auto& vertices = job.topology->ShadowVertices();
+        glm::vec3 lo(FLT_MAX), hi(-FLT_MAX);
+        for (auto index : indices)
+        {
+            auto v = glm::make_vec3(vertices[index].position);
+            lo = glm::min(lo, v);
+            hi = glm::max(hi, v);
+        }
+        cache.center = (lo + hi) * .5f;
+        cache.extent = hi - cache.center;
+        cache.order = [device newBufferWithBytes:indices.data() length:indices.size() * sizeof(uint32_t)
+                                         options:MTLResourceStorageModeShared];
+        if (!cache.order)
+            throw std::runtime_error("Allocate canopy proxy indices failed");
+        cache.topology = job.topology;
+    }
     const auto* records = static_cast<const InstanceData*>(sceneInstanceBuffer.contents);
     const auto world = glm::make_mat4(records[job.instance].world);
     const auto center = glm::vec3(world * glm::vec4(cache.center, 1));
@@ -187,7 +208,10 @@ void EncodeCanopyMap(id<MTLCommandBuffer> command)
     const auto x = glm::normalize(glm::cross(z, std::abs(z.y) < .99f ? glm::vec3(0,1,0) : glm::vec3(1,0,0)));
     const auto y = glm::cross(z, x);
     auto axis = [&](glm::vec3 v) { return glm::vec4(v, -glm::dot(v, center)) / radius; };
-    canopy = {axis(x), axis(y), axis(z), world, std::string_view(mode) == "pcss"};
+    canopy = {axis(x), axis(y), axis(z), world, {job.firstVertex, job.paletteOffset, direct ? 1u : 0u, 0},
+              direct ? 2.f : std::string_view(mode) == "pcss" ? 1.f : 0.f};
+    if (direct)
+        static_cast<InstanceData*>(sceneInstanceBuffer.contents)[rasterGlobals].world[15] += 32.f;
     if (!canopyPipeline)
     {
         canopyPipeline = AAPipeline("canopy-map.metallib", 1);
@@ -207,7 +231,17 @@ void EncodeCanopyMap(id<MTLCommandBuffer> command)
     color.storeAction = MTLStoreActionStore;
     auto encoder = [command renderCommandEncoderWithDescriptor:pass];
     [encoder setRenderPipelineState:canopyPipeline];
-    [encoder setVertexBytes:&canopy length:sizeof(glm::vec4) * 7 atIndex:0];
+    [encoder setVertexBytes:&canopy length:sizeof(glm::vec4) * 8 atIndex:0];
+    [encoder setVertexBuffer:skinInputs offset:0 atIndex:2];
+    [encoder setVertexBuffer:jointPalette offset:0 atIndex:3];
+    if (direct)
+    {
+        [encoder setVertexBuffer:sceneInstanceBuffer offset:0 atIndex:1];
+        [encoder drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexCount:job.topology->ShadowIndices().size()
+                            indexType:MTLIndexTypeUInt32 indexBuffer:cache.order indexBufferOffset:0];
+        [encoder endEncoding];
+        return;
+    }
     auto nodes = job.topology->ShadowNodeCount();
     size_t first = cache.root + (cache.compact ? (nodes + 3) / 4 : nodes);
     [encoder setVertexBuffer:sceneInstanceBuffer offset:first * sizeof(InstanceData) atIndex:1];

@@ -347,11 +347,14 @@ float canopyPCSS(float3 position, float softness)
 {
     float4 p = float4(position, 1);
     float3 q = float3(dot(p, canopyX), dot(p, canopyY), dot(p, canopyZ));
-    if (any(abs(q.xy) > .94) || softness <= .0001)
-        return -1;
+    bool direct = canopyOptions.x > 1.5;
+    if (any(abs(q.xy) > .94))
+        return direct ? 1 : -1;
     float2 uv = (q.xy * float2(.5, -.5) + .5) * 1024;
     float center = pathTexture.Load(int3(uv, 0)).x - q.z;
-    if (abs(center) < .012)
+    if (direct && (abs(center) < .012 || softness <= .0001))
+        return center > .001 ? 0 : 1;
+    if (abs(center) < .012 || softness <= .0001)
         return -1;
 
     // Depth is in units of projection radius, increasing toward the sun.
@@ -375,7 +378,7 @@ float canopyPCSS(float3 position, float softness)
     // The map stores the sun-facing layer. Bias its blocker distance
     // toward the canopy interior to retain small openings between leaves.
     float radius = min(.75 * sum / blockers * scale, 26);
-    if (radius < 1.25)
+    if (radius < 1.25 && !direct)
         return -1;
 
     // Fixed disk in light space avoids injecting new temporal noise.
@@ -387,7 +390,7 @@ float canopyPCSS(float3 position, float softness)
         visible += pathTexture.Load(int3(tap, 0)).x <= q.z + .001 ? 1 : 0;
     }
     // Isolated pinholes or twigs can be smaller than the filter footprint.
-    if ((visible <= 2 && center < 0) || (visible >= 30 && center > 0))
+    if (!direct && ((visible <= 2 && center < 0) || (visible >= 30 && center > 0)))
         return -1;
     return visible / 32;
 }
@@ -2808,7 +2811,18 @@ void upsampleRasterShadows(inout SurfaceData s, int2 pixel, float logDepth, floa
             if (count > 12) visibility3 += hybridShadow3.Load(int3(tap, 0)) * weight;
         }
     if (total < .002)
+    {
+#if defined(NOVA_PACKED_SHADOW_NODES)
+        // Map-only receivers have no ray fallback. Use the nearest mapped
+        // visibility for silhouettes that miss all bilateral taps.
+        if ((uint(loadInstance(header).world._m33) & 32u) != 0)
+        {
+            s.useVisibility = true;
+            s.visibility0 = hybridShadow0.Load(int3(min(first + int2(round(fraction)), last), 0));
+        }
+#endif
         return;
+    }
     s.useVisibility = true;
     s.visibility0 = visibility0 / total;
     s.visibility1 = visibility1 / total;

@@ -469,7 +469,7 @@ namespace render::detail
                 rasterInstances.insert(rasterInstances.end(), scene.shadowRecords.begin(), scene.shadowRecords.end());
                 const bool gpuRefit = mode == RenderMode::Raster && shadowSettings.enabled
                                       && shadowSettings.halfResolution && SupportsShadowRefit();
-                scene.AppendAnimatedShadows(rasterInstances, shadowBase, gpuRefit ? &shadowRefits : nullptr);
+                scene.AppendAnimatedShadows(rasterInstances, shadowBase, gpuRefit ? &shadowRefits : nullptr, TemporalRasterShadows());
             }
             if (singleCaster)
                 singleBVH->AppendShadowRecords(rasterInstances, rasterInstances.size(), 0);

@@ -242,6 +242,10 @@ int main(int argc, char** argv)
             require(proxy->ShadowTriangleCount() == 4 && leaf->vertices.size() == 48, "Leaf proxy topology");
             std::vector<uint32_t> levels;
             const auto order = proxy->ShadowRefitOrder(levels);
+            const auto map = render::detail::PickMesh::LeafShadowProxy(leaf, nullptr, true);
+            require(map->MapOnly() && map->ShadowNodeCount() == 0 && map->ShadowTriangleCount() == 0
+                      && std::equal(map->ShadowIndices().begin(), map->ShadowIndices().end(), order.begin(), order.begin() + 12),
+                    "Map-only proxy must retain the same fan without building a shadow tree");
             require(order.size() == 12 + proxy->ShadowNodeCount(), "Remapped refit layout");
             for (int j = 0; j < 12; j += 3)
                 require(order[j] % 12 == 0 && order[j + 1] == (order[j] + 12) % 48

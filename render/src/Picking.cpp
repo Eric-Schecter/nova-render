@@ -291,7 +291,7 @@ namespace render::detail
     // Keep the raised centre and four rim extrema. Each corner still follows
     // its original skin weights. Never substitute this mesh for picking.
     std::shared_ptr<PickMesh> PickMesh::LeafShadowProxy(
-      std::shared_ptr<const ModelData> pose, const std::vector<SkinInput>* skin)
+      std::shared_ptr<const ModelData> pose, const std::vector<SkinInput>* skin, bool mapOnly)
     {
         const auto& v = pose->vertices;
         auto same = [&](size_t a, size_t b) {
@@ -347,6 +347,15 @@ namespace render::detail
         if (map.size() + trunk.size() == v.size())
             return std::make_shared<PickMesh>(pose, true);
         map.insert(map.end(), trunk.begin(), trunk.end());
+        if (mapOnly)
+        {
+            // The map pass indexes the skinned vertices directly. No shadow
+            // triangles, BVH construction, refit levels or escape links.
+            auto result = std::shared_ptr<PickMesh>(new PickMesh());
+            result->data_ = std::move(pose);
+            result->shadowVertices_ = std::move(map);
+            return result;
+        }
         auto proxy = std::make_shared<ModelData>();
         proxy->vertices.reserve(map.size());
         for (auto index : map)

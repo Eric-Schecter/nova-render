@@ -656,7 +656,7 @@ namespace render::detail
         return result;
     }
     void SceneData::AppendAnimatedShadows(std::vector<InstanceData>& records, size_t shadowBase,
-                                          std::vector<ShadowRefit>* refits) const
+                                          std::vector<ShadowRefit>* refits, bool temporal) const
     {
         size_t index = 0;
         for (const auto& [assetId, mesh] : meshes)
@@ -674,11 +674,16 @@ namespace render::detail
                 {
                     const auto& player = players.at(instance.id);
                     const bool proxy = std::getenv("NOVA_METAL_LEAF_PROXY") != nullptr;
-                    const bool split = proxy && std::getenv("NOVA_METAL_SPLIT_TRUNK");
-                    if (proxy && (!player.shadowProxy || player.splitTrunk != split))
+                    const auto* mode = std::getenv("NOVA_METAL_CANOPY_MAP");
+                    const bool mapOnly = proxy && temporal && mode && std::string_view(mode) == "map-only"
+                                         && std::count_if(instances.begin(), instances.end(),
+                                              [](const auto& v) { return v.uv[2] > .5f; }) == 1;
+                    const bool split = proxy && !mapOnly && std::getenv("NOVA_METAL_SPLIT_TRUNK");
+                    if (proxy && (!player.shadowProxy || player.splitTrunk != split
+                                  || (player.shadowProxy->HasShadowRemap() && player.shadowProxy->MapOnly() != mapOnly)))
                     {
                         player.shadowProxy = PickMesh::LeafShadowProxy(
-                          PoseGeometry(instance.id), split ? &mesh.data->skinInputs : nullptr);
+                          PoseGeometry(instance.id), split ? &mesh.data->skinInputs : nullptr, mapOnly);
                         player.splitTrunk = split;
                     }
                     if (!proxy && !player.poseTopology)

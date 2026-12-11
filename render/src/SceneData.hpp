@@ -40,7 +40,7 @@ namespace render::detail
         std::vector<InstanceData>        instances;
         std::vector<InstanceData>        shadowRecords;
         void                   AppendAnimatedShadows(std::vector<InstanceData>& records, size_t shadowBase,
-                                               std::vector<ShadowRefit>* refits) const;
+                                               std::vector<ShadowRefit>* refits, bool temporal = false) const;
         std::vector<SceneDraw> draws;
         std::vector<std::string> drawInstanceIds;
         // Asset topology changes rebuild packed resources; transform updates only replace instance data.

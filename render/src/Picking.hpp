@@ -30,7 +30,10 @@ namespace render::detail
         std::vector<uint32_t> ShadowRefitOrder(
           std::vector<uint32_t>& levelSizes, std::vector<uint32_t>* dynamicLevels = nullptr) const;
         static std::shared_ptr<PickMesh> LeafShadowProxy(
-          std::shared_ptr<const ModelData> pose, const std::vector<SkinInput>* skin = nullptr);
+          std::shared_ptr<const ModelData> pose, const std::vector<SkinInput>* skin = nullptr, bool mapOnly = false);
+        bool MapOnly() const { return HasShadowRemap() && nodes_.empty(); }
+        const auto& ShadowIndices() const { return shadowVertices_; }
+        const auto& ShadowVertices() const { return data_->vertices; }
         uint32_t TrunkTriangles() const { return trunkTriangles_; }
         bool HasShadowRemap() const { return !shadowVertices_.empty(); }
         explicit PickMesh(std::shared_ptr<const ModelData> data, bool preferSAH = false, uint32_t trunk = 0);
@@ -39,6 +42,7 @@ namespace render::detail
         std::optional<MeshHit> Pick(const PickVector& origin, const PickVector& direction, double limit) const;
 
       private:
+        PickMesh() = default;
         struct Node
         {
             PickVector minimum{}, maximum{};

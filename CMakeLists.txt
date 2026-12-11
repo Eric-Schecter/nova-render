@@ -119,7 +119,7 @@ if(APPLE AND NOT CMAKE_SYSTEM_NAME STREQUAL "iOS")
             -c "${SHADER_OUTPUT_DIR}/shadow-refit.metal" -o "${SHADER_OUTPUT_DIR}/shadow-refit.air"
         COMMAND "${NOVA_XCRUN_EXECUTABLE}" -sdk macosx metallib "${SHADER_OUTPUT_DIR}/shadow-refit.air"
             -o "${metal_refit}"
-        DEPENDS render/shaders/shadow-refit.hlsl
+        DEPENDS render/shaders/shadow-refit.hlsl render/shaders/shadow-skin.hlsli
             "${NOVA_DXC_EXECUTABLE}" "${NOVA_SPIRV_CROSS_EXECUTABLE}" VERBATIM)
     list(APPEND SHADER_OUTPUTS "${metal_refit}")
     set(metal_icb_models)
