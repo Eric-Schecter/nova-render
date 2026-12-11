@@ -52,7 +52,10 @@ void RefitShadows(uint3 id : SV_DispatchThreadID)
     {
         uint row = (root + nodeCount + id.x) * 12 + 8;
         [unroll] for (uint v = 0; v < 3; ++v)
-            records[row + v].xyz = posedPosition(vertexBase + index * 3 + v);
+        {
+            uint source = triangles == 2 ? order[id.x * 3 + v] : index * 3 + v;
+            records[row + v].xyz = posedPosition(vertexBase + source);
+        }
         return;
     }
     uint row = (root + index) * 12 + 8;

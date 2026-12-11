@@ -226,6 +226,29 @@ int main(int argc, char** argv)
         }
         require(rejected, "Self binding was accepted");
         checkSharedPose();
+        {
+            auto leaf = std::make_shared<render::detail::ModelData>();
+            for (int j = 0; j < 16; ++j)
+                for (int k : {j, (j + 1) % 16, -1})
+                {
+                    render::detail::ModelVertex v{};
+                    v.position[0] = k < 0 ? 0.f : std::cos(k * .39269908f);
+                    v.position[1] = k < 0 ? 0.f : std::sin(k * .39269908f);
+                    v.position[2] = k < 0 ? .2f : 0.f;
+                    v.position[3] = 2;
+                    leaf->vertices.push_back(v);
+                }
+            const auto proxy = render::detail::PickMesh::LeafShadowProxy(leaf);
+            require(proxy->ShadowTriangleCount() == 4 && leaf->vertices.size() == 48, "Leaf proxy topology");
+            std::vector<uint32_t> levels;
+            const auto order = proxy->ShadowRefitOrder(levels);
+            require(order.size() == 12 + proxy->ShadowNodeCount(), "Remapped refit layout");
+            for (int j = 0; j < 12; j += 3)
+                require(order[j] % 12 == 0 && order[j + 1] == (order[j] + 12) % 48
+                          && order[j + 2] == order[j] + 2, "Leaf skin indices");
+            leaf->vertices[46].position[0] += .1f;
+            require(!render::detail::PickMesh::LeafShadowProxy(leaf)->HasShadowRemap(), "Open fan preserved");
+        }
         // Large BVH plus triangle-exact rejection inside bounding boxes.
         auto data = std::make_shared<render::detail::ModelData>();
         constexpr int triangleCount = 32768;

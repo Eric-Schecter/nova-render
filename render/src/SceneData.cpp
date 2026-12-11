@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <cstdlib>
 #include <glm/glm.hpp>
 #include <glm/gtc/type_ptr.hpp>
 #include <limits>
@@ -298,6 +299,7 @@ namespace render::detail
                 player.query.reset();
                 player.queryPick.reset();
                 player.poseTopology.reset();
+                player.shadowProxy.reset();
                 player.source = mesh.data;
             }
             player.paletteOffset = uint32_t(paletteCount);
@@ -671,9 +673,12 @@ namespace render::detail
                 if (refits && mesh.picking->ShadowTriangleCount() >= 32768)
                 {
                     const auto& player = players.at(instance.id);
-                    if (!player.poseTopology)
+                    const bool proxy = std::getenv("NOVA_METAL_LEAF_PROXY") != nullptr;
+                    if (proxy && !player.shadowProxy)
+                        player.shadowProxy = PickMesh::LeafShadowProxy(PoseGeometry(instance.id));
+                    if (!proxy && !player.poseTopology)
                         PosedPicking(instance.id);
-                    refits->push_back({player.poseTopology, index - 1, mesh.first, player.paletteOffset, materialOffset});
+                    refits->push_back({proxy ? player.shadowProxy : player.poseTopology, index - 1, mesh.first, player.paletteOffset, materialOffset});
                     continue;
                 }
                 const auto picking = PosedPicking(instance.id);
@@ -780,7 +785,10 @@ namespace render::detail
         // Large timeline seeks can jump from a collapsed growth pose to a mature tree.
         // Repartition on the next query; ordinary playback only refits the bounds.
         if (player.state.clip != next.clip || std::abs(player.state.time - next.time) > 1.f)
+        {
             player.poseTopology.reset();
+            player.shadowProxy.reset();
+        }
         player.state = next;
         player.palette = std::move(palette);
         player.query.reset();

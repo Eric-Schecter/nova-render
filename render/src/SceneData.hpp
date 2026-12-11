@@ -62,7 +62,7 @@ namespace render::detail
             std::vector<JointMatrix>                 palette;
             mutable std::shared_ptr<const ModelData> query;
             mutable std::shared_ptr<PickMesh>        queryPick;
-            mutable std::shared_ptr<const PickMesh>  poseTopology;
+            mutable std::shared_ptr<const PickMesh>  poseTopology, shadowProxy;
             std::weak_ptr<const ModelData>           source;
         };
         std::map<std::string, Player>    players;

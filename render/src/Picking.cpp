@@ -268,11 +268,60 @@ namespace render::detail
         }
         return index;
     }
+    // Opt-in for broadleaf assets with ordered, closed 16-triangle fans.
+    // Keep the raised centre and four rim extrema. Each corner still follows
+    // its original skin weights. Never substitute this mesh for picking.
+    std::shared_ptr<PickMesh> PickMesh::LeafShadowProxy(std::shared_ptr<const ModelData> pose)
+    {
+        const auto& v = pose->vertices;
+        auto same = [&](size_t a, size_t b) {
+            return std::equal(v[a].position, v[a].position + 4, v[b].position);
+        };
+        std::vector<uint32_t> map;
+        for (size_t i = 0; i < v.size();)
+        {
+            bool fan = i + 48 <= v.size() && v[i].uv1[2] == 0;
+            for (size_t j = 0; fan && j < 48; j += 3)
+                fan = same(i + j + 2, i + 2) && same(i + j + 1, i + (j + 3) % 48)
+                      && !same(i + j, i + 2) && (j == 0 || !same(i + j, i));
+            const uint32_t base = uint32_t(i);
+            if (fan)
+            {
+                for (uint32_t j = 0; j < 48; j += 12)
+                    map.insert(map.end(), {base + j, base + (j + 12) % 48, base + j + 2});
+                i += 48;
+            }
+            else
+            {
+                map.insert(map.end(), {base, base + 1, base + 2});
+                i += 3;
+            }
+        }
+        if (map.size() == v.size())
+            return std::make_shared<PickMesh>(pose, true);
+        auto proxy = std::make_shared<ModelData>();
+        proxy->vertices.reserve(map.size());
+        for (auto index : map)
+            proxy->vertices.push_back(v[index]);
+        auto result = std::make_shared<PickMesh>(proxy, true);
+        result->shadowVertices_ = std::move(map);
+        return result;
+    }
+
     std::vector<uint32_t> PickMesh::ShadowRefitOrder(std::vector<uint32_t>& levelSizes) const
     {
         // The first dispatch skins triangles in BVH order. Later dispatches need
         // every child to be complete before its parent reads the updated bounds.
-        std::vector<uint32_t> order = triangles_;
+        std::vector<uint32_t> order;
+        if (HasShadowRemap())
+        {
+            order.reserve(3 * triangles_.size() + nodes_.size());
+            for (auto triangle : triangles_)
+                for (unsigned k = 0; k < 3; ++k)
+                    order.push_back(shadowVertices_[3 * triangle + k]);
+        }
+        else
+            order = triangles_;
         order.reserve(order.size() + nodes_.size());
         levelSizes.clear();
         if (nodes_.empty())

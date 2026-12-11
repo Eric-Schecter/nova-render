@@ -99,8 +99,9 @@ void EncodeShadowRefit(id<MTLCommandBuffer> command)
             [encoder dispatchThreadgroups:MTLSizeMake((count + 63) / 64, 1, 1)
                     threadsPerThreadgroup:MTLSizeMake(64, 1, 1)];
         };
-        dispatch(0, triangles, 1);
-        uint32_t end = triangles + nodes;
+        const bool remap = job.topology->HasShadowRemap();
+        dispatch(0, triangles, remap ? 2 : 1);
+        uint32_t end = triangles * (remap ? 3 : 1) + nodes;
         for (auto it = cache.levels.rbegin(); it != cache.levels.rend(); ++it)
         {
             [encoder memoryBarrierWithScope:MTLBarrierScopeBuffers];
