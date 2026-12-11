@@ -52,6 +52,7 @@ try {
     await draw('deferred')
     r.setViewportGrid({ enabled: true })
     await draw('grid')
+    r.setLighting('pbr')
     r.setShadows({enabled: true, samples: 1, halfResolution: true})
     await draw('raster-half')
     r.setRenderMode('hybrid')
