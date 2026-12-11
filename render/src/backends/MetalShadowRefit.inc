@@ -7,6 +7,7 @@ struct RefitCache
     uint32_t root = 0;
     float materialOffset = 0;
     bool compact = false;
+    glm::vec3 center{}, extent{};
 };
 std::vector<RefitCache> refitCache;
 id<MTLComputePipelineState> refitPipeline = nil;
@@ -91,6 +92,8 @@ void EncodeShadowRefit(id<MTLCommandBuffer> command)
                         localLight[axis] += normal[axis * 4 + k] * directionalLight.direction[k];
             }
             job.topology->AppendShadowRecords(initial, 0, job.materialOffset, localLight);
+            cache.center = (glm::make_vec3(initial[0].baseColor) + glm::make_vec3(initial[0].material)) * .5f;
+            cache.extent = glm::make_vec3(initial[0].material) - cache.center;
             if (compact)
             {
                 auto* dst = reinterpret_cast<unsigned char*>(records + root);
@@ -148,4 +151,64 @@ void EncodeShadowRefit(id<MTLCommandBuffer> command)
         [encoder endEncoding];
         root += triangles + nodeRecords;
     }
+}
+
+// Optional directional shadow map for a single opaque animated leaf proxy.
+// Hold the projection fixed in object space across refits to avoid wind shimmer.
+id<MTLRenderPipelineState> canopyPipeline = nil;
+id<MTLTexture> canopyMap = nil;
+struct CanopyProjection
+{
+    glm::vec4 x{}, y{}, z{};
+    glm::mat4 world{1.f};
+} canopy;
+
+void EncodeCanopyMap(id<MTLCommandBuffer> command)
+{
+    canopy = {};
+    if (!std::getenv("NOVA_METAL_CANOPY_MAP") || !TemporalRasterShadows() || shadowRefits.size() != 1
+        || !shadowRefits[0].topology->HasShadowRemap())
+        return;
+    const auto& job = shadowRefits[0];
+    const auto& cache = refitCache[0];
+    const auto* records = static_cast<const InstanceData*>(sceneInstanceBuffer.contents);
+    const auto world = glm::make_mat4(records[job.instance].world);
+    const auto center = glm::vec3(world * glm::vec4(cache.center, 1));
+    const auto extent = cache.extent;
+    const float radius = glm::length(glm::vec3(world[0]) * extent.x)
+                         + glm::length(glm::vec3(world[1]) * extent.y)
+                         + glm::length(glm::vec3(world[2]) * extent.z);
+    if (!(radius > 0))
+        return;
+    const auto& d = directionalLight.direction;
+    const auto z = glm::normalize(glm::vec3(d[0], d[1], d[2]));
+    const auto x = glm::normalize(glm::cross(z, std::abs(z.y) < .99f ? glm::vec3(0,1,0) : glm::vec3(1,0,0)));
+    const auto y = glm::cross(z, x);
+    auto axis = [&](glm::vec3 v) { return glm::vec4(v, -glm::dot(v, center)) / radius; };
+    canopy = {axis(x), axis(y), axis(z), world};
+    if (!canopyPipeline)
+    {
+        canopyPipeline = AAPipeline("canopy-map.metallib", 1);
+        auto desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR16Float
+                                                                      width:1024 height:1024 mipmapped:NO];
+        desc.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+        desc.storageMode = MTLStorageModePrivate;
+        canopyMap = [device newTextureWithDescriptor:desc];
+        if (!canopyMap)
+            throw std::runtime_error("Cannot allocate canopy shadow map");
+    }
+    auto pass = [MTLRenderPassDescriptor renderPassDescriptor];
+    auto color = pass.colorAttachments[0];
+    color.texture = canopyMap;
+    color.loadAction = MTLLoadActionClear;
+    color.clearColor = MTLClearColorMake(-100, 0, 0, 0);
+    color.storeAction = MTLStoreActionStore;
+    auto encoder = [command renderCommandEncoderWithDescriptor:pass];
+    [encoder setRenderPipelineState:canopyPipeline];
+    [encoder setVertexBytes:&canopy length:sizeof(canopy) atIndex:0];
+    auto nodes = job.topology->ShadowNodeCount();
+    size_t first = cache.root + (cache.compact ? (nodes + 3) / 4 : nodes);
+    [encoder setVertexBuffer:sceneInstanceBuffer offset:first * sizeof(InstanceData) atIndex:1];
+    [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:job.topology->ShadowTriangleCount() * 3];
+    [encoder endEncoding];
 }

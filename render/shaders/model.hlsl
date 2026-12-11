@@ -336,6 +336,34 @@ bool sceneOccluded(uint header, float3 origin, float3 direction, float maxDistan
     }
     return false;
 }
+#if defined(NOVA_PACKED_SHADOW_NODES) && defined(NOVA_COMPACT_SHADOWS)
+[[vk::binding(26, 3)]] cbuffer CanopyProjection : register(b26)
+{
+    float4 canopyX, canopyY, canopyZ;
+};
+bool denseCanopy(float3 position, float softness)
+{
+    float4 p = float4(position, 1);
+    float3 q = float3(dot(p, canopyX), dot(p, canopyY), dot(p, canopyZ));
+    if (dot(canopyZ.xyz, canopyZ.xyz) == 0 || any(abs(q.xy) > .94))
+        return false;
+    float2 uv = (q.xy * float2(.5, -.5) + .5) * 1024;
+    float depth = pathTexture.Load(int3(uv, 0)).x - q.z;
+    if (depth < .04)
+        return false;
+    // Check a disk around the projected blocker. Gaps and near contacts
+    // stay on the adaptive BVH path, including thin-receiver retracing.
+    float radius = clamp(depth * softness * .006 * 512, 1, 26);
+    [unroll] for (int i = 0; i < 8; ++i)
+    {
+        float angle = i * .785398163;
+        float2 tap = uv + float2(cos(angle), sin(angle)) * radius;
+        if (pathTexture.Load(int3(tap, 0)).x < q.z + .025)
+            return false;
+    }
+    return true;
+}
+#endif
 float shadowSamplePhase()
 {
     // The shadow diagnostic uses positive light indices. A negative value supplies a shadow-only frame index.
@@ -1762,7 +1790,12 @@ HybridShadowTargets traceHybridShadow(SkyOut input, int3 pixel)
                                     || abs(old.w - motion.w) > .25) ? 1 : 0;
             }
 #endif
-            visibility[0] = sceneVisibility(position, normal, lightDirection.xyz, globals.emissive.z, blue, extra);
+#if defined(NOVA_PACKED_SHADOW_NODES) && defined(NOVA_COMPACT_SHADOWS)
+            if (denseCanopy(position, globals.emissive.z))
+                visibility[0] = 0;
+            else
+#endif
+                visibility[0] = sceneVisibility(position, normal, lightDirection.xyz, globals.emissive.z, blue, extra);
         }
     }
     output.slots0 = float4(visibility[0], visibility[1], visibility[2], visibility[3]);

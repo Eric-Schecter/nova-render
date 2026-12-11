@@ -513,6 +513,15 @@ namespace render::detail
                 && std::string_view(file) != "model-hybrid-ao.metallib"
                 && std::string_view(file) != "model-hybrid-shadow-compact.metallib")
                 desc.depthAttachmentPixelFormat = MTLPixelFormatDepth32Float;
+            if (std::string_view(file) == "canopy-map.metallib")
+            {
+                desc.depthAttachmentPixelFormat = MTLPixelFormatInvalid;
+                auto color = desc.colorAttachments[0];
+                color.pixelFormat = MTLPixelFormatR16Float;
+                color.blendingEnabled = YES;
+                color.rgbBlendOperation = MTLBlendOperationMax;
+                color.sourceRGBBlendFactor = color.destinationRGBBlendFactor = MTLBlendFactorOne;
+            }
             desc.sampleCount                = samples;
             auto pipeline                   = [device newRenderPipelineStateWithDescriptor:desc error:&error];
             if (!pipeline)
@@ -535,6 +544,7 @@ namespace render::detail
             external.beforeScene = [this](void* command) {
                 const auto buffer = (__bridge id<MTLCommandBuffer>)command;
                 EncodeShadowRefit(buffer);
+                EncodeCanopyMap(buffer);
                 EncodeInstanceCull(buffer, rasterAA.current);
                 EncodeProbeUpdate(buffer);
             };
@@ -608,6 +618,11 @@ namespace render::detail
                     {
                         [e setFragmentBytes:&probeConfig length:sizeof(probeConfig) atIndex:25];
                         [e setFragmentBuffer:probeCurrent offset:0 atIndex:26];
+                    }
+                    if (pass.program == -11)
+                    {
+                        [e setFragmentBytes:&canopy length:sizeof(glm::vec4) * 3 atIndex:26];
+                        [e setFragmentTexture:(canopyMap ? canopyMap : modelTextures[0]) atIndex:10];
                     }
                     [e setRenderPipelineState:active];
                     [e setDepthStencilState:pass.program == -11 ? nil : skyDepthState];
