@@ -9,6 +9,13 @@
 #include <tuple>
 namespace render::detail
 {
+    struct ShadowRefit
+    {
+        std::shared_ptr<const PickMesh> topology;
+        size_t instance;
+        uint32_t firstVertex, paletteOffset;
+        float materialOffset;
+    };
     struct SceneDraw
     {
         uint32_t firstVertex, vertexCount, firstInstance, instanceCount;
@@ -32,7 +39,8 @@ namespace render::detail
         std::shared_ptr<const ModelData> model;
         std::vector<InstanceData>        instances;
         std::vector<InstanceData>        shadowRecords;
-        void                   AppendAnimatedShadows(std::vector<InstanceData>& records, size_t shadowBase) const;
+        void                   AppendAnimatedShadows(std::vector<InstanceData>& records, size_t shadowBase,
+                                               std::vector<ShadowRefit>* refits) const;
         std::vector<SceneDraw> draws;
         std::vector<std::string> drawInstanceIds;
         // Asset topology changes rebuild packed resources; transform updates only replace instance data.

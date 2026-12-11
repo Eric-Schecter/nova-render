@@ -61,6 +61,7 @@ namespace render::detail
                     }
 #endif
                 InitializeIndirect();
+                InitializeShadowRefit();
                 queue = [device newCommandQueue];
                 if (!queue)
                     throw std::runtime_error("Create Metal queue failed");
@@ -200,10 +201,14 @@ namespace render::detail
                 PrepareIndirect();
                 const size_t compactCount = frameCulled ? scene.instances.size() : 0;
                 const size_t instanceBytes =
-                  std::max(size_t(192), (RasterInstances().size() + compactCount) * sizeof(InstanceData));
+                  std::max(size_t(192), (RasterInstances().size() + compactCount + RefitRecordCount()) * sizeof(InstanceData));
                 if (!sceneInstanceBuffer || sceneInstanceBuffer.length < instanceBytes)
+                {
+                    refitCache.clear();
                     sceneInstanceBuffer = [device newBufferWithLength:instanceBytes
                                                               options:MTLResourceStorageModeShared];
+                }
+                refitCache.resize(shadowRefits.size());
                 if (!sceneInstanceBuffer)
                     throw std::runtime_error("Allocate Metal scene instance buffer failed");
                 if (!RasterInstances().empty())
@@ -234,7 +239,10 @@ namespace render::detail
                 if (measure)
                     PrepareDrawSamples(pass);
                 if (!path)
+                {
+                    EncodeShadowRefit(command);
                     EncodeInstanceCull(command, uniforms, measure);
+                }
                 id<MTLRenderCommandEncoder> encoder = [command renderCommandEncoderWithDescriptor:pass];
                 if (!encoder)
                     throw std::runtime_error("Create Metal render encoder failed");
@@ -329,6 +337,7 @@ namespace render::detail
 
       private:
 #include "MetalInstanceCull.inc"
+#include "MetalShadowRefit.inc"
 #ifdef NOVA_HAS_UI
         bool uiRenderer = false;
 #endif
@@ -525,6 +534,7 @@ namespace render::detail
             };
             external.beforeScene = [this](void* command) {
                 const auto buffer = (__bridge id<MTLCommandBuffer>)command;
+                EncodeShadowRefit(buffer);
                 EncodeInstanceCull(buffer, rasterAA.current);
                 EncodeProbeUpdate(buffer);
             };

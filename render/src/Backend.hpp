@@ -380,6 +380,8 @@ namespace render::detail
                         submit(draw, 1, i);
             }
         }
+        std::vector<ShadowRefit> shadowRefits;
+        virtual bool SupportsShadowRefit() const { return false; }
         void RebuildRasterInstances(bool resetProbes = true)
         {
             if (resetProbes)
@@ -387,6 +389,7 @@ namespace render::detail
             const bool skinned = SingleSkinnedShadows();
             const bool singleCaster =
               skinned || (mode == RenderMode::Hybrid && !scene.active && model && !model->vertices.empty());
+            shadowRefits.clear();
             rasterInstances.clear();
             if (scene.active)
                 rasterInstances.insert(rasterInstances.end(), scene.instances.begin(), scene.instances.end());
@@ -464,7 +467,9 @@ namespace render::detail
             {
                 const size_t shadowBase = rasterInstances.size();
                 rasterInstances.insert(rasterInstances.end(), scene.shadowRecords.begin(), scene.shadowRecords.end());
-                scene.AppendAnimatedShadows(rasterInstances, shadowBase);
+                const bool gpuRefit = mode == RenderMode::Raster && shadowSettings.enabled
+                                      && shadowSettings.halfResolution && SupportsShadowRefit();
+                scene.AppendAnimatedShadows(rasterInstances, shadowBase, gpuRefit ? &shadowRefits : nullptr);
             }
             if (singleCaster)
                 singleBVH->AppendShadowRecords(rasterInstances, rasterInstances.size(), 0);

@@ -653,7 +653,8 @@ namespace render::detail
         }
         return result;
     }
-    void SceneData::AppendAnimatedShadows(std::vector<InstanceData>& records, size_t shadowBase) const
+    void SceneData::AppendAnimatedShadows(std::vector<InstanceData>& records, size_t shadowBase,
+                                          std::vector<ShadowRefit>* refits) const
     {
         size_t index = 0;
         for (const auto& [assetId, mesh] : meshes)
@@ -664,13 +665,30 @@ namespace render::detail
                 auto& record = records[index++];
                 if (!mesh.data->animation || !instance.castShadow || record.uv[2] == 0)
                     continue;
+                const float materialOffset =
+                  model->vertices[mesh.first].position[3] - mesh.data->vertices[0].position[3];
+                // Keep small meshes on CPU to avoid a dispatch per BVH level.
+                if (refits && mesh.picking->ShadowTriangleCount() >= 32768)
+                {
+                    const auto& player = players.at(instance.id);
+                    if (!player.poseTopology)
+                        PosedPicking(instance.id);
+                    refits->push_back({player.poseTopology, index - 1, mesh.first, player.paletteOffset, materialOffset});
+                    continue;
+                }
                 const auto picking = PosedPicking(instance.id);
                 record.uv[1] = float(records.size() - shadowBase);
                 record.uv[3] = float(picking->ShadowNodeCount());
-                const float materialOffset =
-                  model->vertices[mesh.first].position[3] - mesh.data->vertices[0].position[3];
                 picking->AppendShadowRecords(records, shadowBase, materialOffset);
             }
+        if (refits)
+        {
+            size_t rows = records.size() - shadowBase;
+            for (const auto& job : *refits)
+                rows += job.topology->ShadowNodeCount() + job.topology->ShadowTriangleCount();
+            if (rows > shadowBVHByteLimit / sizeof(InstanceData))
+                throw std::runtime_error("Scene shadow BVHs exceed 384 MiB");
+        }
     }
     void SceneData::ApplySkinBindings(std::map<std::string, Player>& pose,
                                       const std::vector<SceneInstance>& input) const

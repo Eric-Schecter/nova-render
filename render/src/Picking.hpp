@@ -25,6 +25,8 @@ namespace render::detail
       public:
         void AppendShadowRecords(std::vector<InstanceData>& records, size_t shadowBase, float materialOffset) const;
         uint32_t                           ShadowNodeCount() const { return uint32_t(nodes_.size()); }
+        size_t ShadowTriangleCount() const { return triangles_.size(); }
+        std::vector<uint32_t> ShadowRefitOrder(std::vector<uint32_t>& levelSizes) const;
         explicit PickMesh(std::shared_ptr<const ModelData> data, bool preferSAH = false);
         // Animation poses preserve vertex order and primitive types.
         std::shared_ptr<PickMesh> RefitPose(std::shared_ptr<const ModelData> pose) const;

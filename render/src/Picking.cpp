@@ -266,6 +266,32 @@ namespace render::detail
         }
         return index;
     }
+    std::vector<uint32_t> PickMesh::ShadowRefitOrder(std::vector<uint32_t>& levelSizes) const
+    {
+        // The first dispatch skins triangles in BVH order. Later dispatches need
+        // every child to be complete before its parent reads the updated bounds.
+        std::vector<uint32_t> order = triangles_;
+        order.reserve(order.size() + nodes_.size());
+        levelSizes.clear();
+        if (nodes_.empty())
+            return order;
+        std::vector<uint32_t> level{0}, next;
+        while (!level.empty())
+        {
+            levelSizes.push_back(uint32_t(level.size()));
+            order.insert(order.end(), level.begin(), level.end());
+            next.clear();
+            for (auto i : level)
+                if (!nodes_[i].count)
+                {
+                    next.push_back(nodes_[i].left);
+                    next.push_back(nodes_[i].right);
+                }
+            level.swap(next);
+        }
+        return order;
+    }
+
     void PickMesh::AppendShadowRecords(
       std::vector<InstanceData>& records, size_t shadowBase, float materialOffset) const
     {

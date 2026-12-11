@@ -107,6 +107,21 @@ if(APPLE AND NOT CMAKE_SYSTEM_NAME STREQUAL "iOS")
         DEPENDS render/shaders/instance-cull.hlsl render/shaders/encode-instance-commands.metal
             "${NOVA_DXC_EXECUTABLE}" "${NOVA_SPIRV_CROSS_EXECUTABLE}" VERBATIM)
     list(APPEND SHADER_OUTPUTS "${metal_cull}")
+    set(metal_refit "${SHADER_OUTPUT_DIR}/shadow-refit.metallib")
+    add_custom_command(OUTPUT "${metal_refit}"
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${SHADER_OUTPUT_DIR}"
+        COMMAND "${NOVA_DXC_EXECUTABLE}" -spirv -fspv-target-env=vulkan1.0 -T cs_6_0 -E RefitShadows
+            -Fo "${SHADER_OUTPUT_DIR}/shadow-refit.metal.spv" "${PROJECT_SOURCE_DIR}/render/shaders/shadow-refit.hlsl"
+        COMMAND "${NOVA_SPIRV_CROSS_EXECUTABLE}" "${SHADER_OUTPUT_DIR}/shadow-refit.metal.spv"
+            --msl --msl-version 20300 --msl-decoration-binding --rename-entry-point RefitShadows computeMain comp
+            --output "${SHADER_OUTPUT_DIR}/shadow-refit.metal"
+        COMMAND "${NOVA_XCRUN_EXECUTABLE}" -sdk macosx metal -std=macos-metal2.3
+            -c "${SHADER_OUTPUT_DIR}/shadow-refit.metal" -o "${SHADER_OUTPUT_DIR}/shadow-refit.air"
+        COMMAND "${NOVA_XCRUN_EXECUTABLE}" -sdk macosx metallib "${SHADER_OUTPUT_DIR}/shadow-refit.air"
+            -o "${metal_refit}"
+        DEPENDS render/shaders/shadow-refit.hlsl
+            "${NOVA_DXC_EXECUTABLE}" "${NOVA_SPIRV_CROSS_EXECUTABLE}" VERBATIM)
+    list(APPEND SHADER_OUTPUTS "${metal_refit}")
     set(metal_icb_models)
     foreach(kind model model-indexed)
         set(base "${SHADER_OUTPUT_DIR}/${kind}-icb")
@@ -128,7 +143,7 @@ if(APPLE AND NOT CMAKE_SYSTEM_NAME STREQUAL "iOS")
         list(APPEND metal_icb_models "${base}.metallib")
     endforeach()
     list(APPEND SHADER_OUTPUTS ${metal_icb_models})
-    add_custom_target(nova_metal_cull_shader DEPENDS "${metal_cull}" ${metal_icb_models})
+    add_custom_target(nova_metal_cull_shader DEPENDS "${metal_cull}" "${metal_refit}" ${metal_icb_models})
     add_dependencies(triangle_shaders nova_metal_cull_shader)
 endif()
 set(embedded_shader_cpp "${CMAKE_CURRENT_BINARY_DIR}/generated/EmbeddedShaders.cpp")
