@@ -9,11 +9,6 @@
 #include <tuple>
 namespace render::detail
 {
-    struct InstanceData
-    {
-        float world[16], normal[16], baseColor[4], material[4], emissive[4], uv[4];
-    };
-    static_assert(sizeof(InstanceData) == 192, "Instance shader layout");
     struct SceneDraw
     {
         uint32_t firstVertex, vertexCount, firstInstance, instanceCount;

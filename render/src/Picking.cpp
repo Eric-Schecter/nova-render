@@ -266,60 +266,55 @@ namespace render::detail
         }
         return index;
     }
-    std::vector<std::array<float, 48>> PickMesh::ShadowRecords() const
+    void PickMesh::AppendShadowRecords(
+      std::vector<InstanceData>& records, size_t shadowBase, float materialOffset) const
     {
-        const auto count = nodes_.size() + triangles_.size();
-        if (count > shadowBVHByteLimit / sizeof(std::array<float, 48>))
-            throw std::runtime_error("Scene shadow BVH exceeds 384 MiB");
-        std::vector<std::array<float, 48>> records(count);
-        std::function<void(uint32_t, uint32_t)> escape = [&](uint32_t index, uint32_t next) {
-            const auto& node   = nodes_[index];
-            auto&       record = records[index];
-            for (int k = 0; k < 3; k++)
+        const size_t first = records.size();
+        const size_t count = nodes_.size() + triangles_.size();
+        if (first - shadowBase + count > shadowBVHByteLimit / sizeof(InstanceData))
+            throw std::runtime_error("Scene shadow BVHs exceed 384 MiB");
+        records.resize(first + count);
+        // Node offsets are relative to this mesh, even when several BVHs share a buffer.
+        auto escape = [&](auto&& self, uint32_t index, uint32_t next) -> void {
+            const auto& node = nodes_[index];
+            auto& record = records[first + index];
+            for (int k = 0; k < 3; ++k)
             {
-                record[32 + k] = float(node.minimum[k]);
-                record[36 + k] = float(node.maximum[k]);
+                record.baseColor[k] = float(node.minimum[k]);
+                record.material[k] = float(node.maximum[k]);
             }
-            record[35] = float(next);
-            record[44] = float(node.left);
-            record[45] = float(node.right);
-            record[46] = float(nodes_.size() + node.first);
-            record[47] = float(node.count);
+            record.baseColor[3] = float(next);
+            record.uv[0] = float(node.left);
+            record.uv[1] = float(node.right);
+            record.uv[2] = float(nodes_.size() + node.first);
+            record.uv[3] = float(node.count);
             if (!node.count)
             {
-                escape(node.left, node.right);
-                escape(node.right, next);
+                self(self, node.left, node.right);
+                self(self, node.right, next);
             }
         };
         if (!nodes_.empty())
-            escape(0, uint32_t(nodes_.size()));
-        for (size_t t = 0; t < triangles_.size(); t++)
+            escape(escape, 0, uint32_t(nodes_.size()));
+        for (size_t t = 0; t < triangles_.size(); ++t)
         {
-            auto& record = records[nodes_.size() + t];
-            record[6] = data_->vertices[size_t(triangles_[t]) * 3].normal[3];
-            for (int j = 0; j < 3; j++)
-            {
-                const auto& vertex = data_->vertices[size_t(triangles_[t]) * 3 + j];
-                for (int k = 0; k < 3; k++)
-                    record[32 + j * 4 + k] = vertex.position[k];
-                if (j < 2)
-                {
-                    record[44 + j * 2] = vertex.uv[0];
-                    record[45 + j * 2] = vertex.uv[1];
-                }
-                else
-                {
-                    record[16] = vertex.uv[0];
-                    record[21] = vertex.uv[1];
-                }
-                const int colorOffset = j < 2 ? 8 + j * 4 : 24;
-                std::copy_n(vertex.color, 4, record.begin() + colorOffset);
-                record[j * 2]     = vertex.uv1[0];
-                record[j * 2 + 1] = vertex.uv1[1];
-                record[43] = vertex.position[3] - 1;
-            }
+            auto& record = records[first + nodes_.size() + t];
+            const auto* vertices = &data_->vertices[size_t(triangles_[t]) * 3];
+            record.world[6] = vertices[0].normal[3];
+            std::copy_n(vertices[0].position, 3, record.baseColor);
+            std::copy_n(vertices[1].position, 3, record.material);
+            std::copy_n(vertices[2].position, 3, record.emissive);
+            record.emissive[3] = vertices[2].position[3] - 1 + materialOffset;
+            std::copy_n(vertices[0].uv, 2, record.uv);
+            std::copy_n(vertices[1].uv, 2, record.uv + 2);
+            record.normal[0] = vertices[2].uv[0];
+            record.normal[5] = vertices[2].uv[1];
+            std::copy_n(vertices[0].color, 4, record.world + 8);
+            std::copy_n(vertices[1].color, 4, record.world + 12);
+            std::copy_n(vertices[2].color, 4, record.normal + 8);
+            for (int j = 0; j < 3; ++j)
+                std::copy_n(vertices[j].uv1, 2, record.world + j * 2);
         }
-        return records;
     }
     std::optional<MeshHit> PickMesh::Pick(const PickVector& o, const PickVector& d, double limit) const
     {

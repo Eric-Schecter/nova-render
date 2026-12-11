@@ -5,6 +5,11 @@
 #include <vector>
 namespace render::detail
 {
+    struct InstanceData
+    {
+        float world[16], normal[16], baseColor[4], material[4], emissive[4], uv[4];
+    };
+    static_assert(sizeof(InstanceData) == 192, "Instance shader layout");
     using PickVector = std::array<double, 3>;
     struct MeshHit
     {
@@ -18,7 +23,7 @@ namespace render::detail
     class PickMesh
     {
       public:
-        std::vector<std::array<float, 48>> ShadowRecords() const;
+        void AppendShadowRecords(std::vector<InstanceData>& records, size_t shadowBase, float materialOffset) const;
         uint32_t                           ShadowNodeCount() const { return uint32_t(nodes_.size()); }
         explicit PickMesh(std::shared_ptr<const ModelData> data, bool preferSAH = false);
         // Animation poses preserve vertex order and primitive types.

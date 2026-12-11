@@ -387,7 +387,9 @@ namespace render::detail
             const bool skinned = SingleSkinnedShadows();
             const bool singleCaster =
               skinned || (mode == RenderMode::Hybrid && !scene.active && model && !model->vertices.empty());
-            rasterInstances = scene.active ? scene.instances : std::vector<InstanceData>{};
+            rasterInstances.clear();
+            if (scene.active)
+                rasterInstances.insert(rasterInstances.end(), scene.instances.begin(), scene.instances.end());
             if (singleCaster)
             {
                 if (singleBVHModel != model || singleBVHRevision != model->revision)
@@ -465,12 +467,7 @@ namespace render::detail
                 scene.AppendAnimatedShadows(rasterInstances, shadowBase);
             }
             if (singleCaster)
-                for (const auto& row : singleBVH->ShadowRecords())
-                {
-                    InstanceData record;
-                    std::memcpy(&record, row.data(), 192);
-                    rasterInstances.push_back(record);
-                }
+                singleBVH->AppendShadowRecords(rasterInstances, rasterInstances.size(), 0);
             rasterInstances[rasterGlobals].uv[2] = float(rasterInstances.size());
             rasterInstances[rasterGlobals].uv[3] = lightCollectionActive ? 1.f : 0.f;
             unsigned count                       = 0;

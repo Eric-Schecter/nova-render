@@ -253,18 +253,8 @@ namespace render::detail
                     continue;
                 m.shadowFirst    = uint32_t(shadow.size());
                 m.shadowNodes    = m.picking->ShadowNodeCount();
-                size_t shadowRow = 0;
-                const auto rows = m.picking->ShadowRecords();
-                if (rows.size() > shadowBVHByteLimit / 192 - shadow.size())
-                    throw std::runtime_error("Scene shadow BVHs exceed 384 MiB");
-                for (const auto& row : rows)
-                {
-                    InstanceData record;
-                    std::memcpy(&record, row.data(), 192);
-                    if (shadowRow++ >= m.shadowNodes)
-                        record.emissive[3] += model->vertices[m.first].position[3] - m.data->vertices[0].position[3];
-                    shadow.push_back(record);
-                }
+                const float materialOffset = model->vertices[m.first].position[3] - m.data->vertices[0].position[3];
+                m.picking->AppendShadowRecords(shadow, 0, materialOffset);
             }
             shadowRecords = std::move(shadow);
             shadowAssets  = std::move(casters);
@@ -675,22 +665,11 @@ namespace render::detail
                 if (!mesh.data->animation || !instance.castShadow || record.uv[2] == 0)
                     continue;
                 const auto picking = PosedPicking(instance.id);
-                const auto rows = picking->ShadowRecords();
-                const size_t nodeCount = picking->ShadowNodeCount();
-                if ((records.size() - shadowBase + rows.size()) * 192ull > shadowBVHByteLimit)
-                    throw std::runtime_error("Scene shadow BVHs exceed 384 MiB");
                 record.uv[1] = float(records.size() - shadowBase);
-                record.uv[3] = float(nodeCount);
+                record.uv[3] = float(picking->ShadowNodeCount());
                 const float materialOffset =
                   model->vertices[mesh.first].position[3] - mesh.data->vertices[0].position[3];
-                for (size_t row = 0; row < rows.size(); ++row)
-                {
-                    InstanceData packed;
-                    std::memcpy(&packed, rows[row].data(), sizeof(packed));
-                    if (row >= nodeCount)
-                        packed.emissive[3] += materialOffset;
-                    records.push_back(packed);
-                }
+                picking->AppendShadowRecords(records, shadowBase, materialOffset);
             }
     }
     void SceneData::ApplySkinBindings(std::map<std::string, Player>& pose,
@@ -857,13 +836,14 @@ namespace render::detail
       const ModelData& source, const std::vector<JointMatrix>& palette)
     {
         auto out      = std::make_shared<ModelData>();
-        out->vertices = source.vertices;
+        out->vertices.reserve(source.vertices.size());
         for (size_t i = 0; i < source.vertices.size(); ++i)
         {
             const auto& input = source.skinInputs[i];
             glm::mat4   matrix(0);
             for (int j = 0; j < 4; ++j)
-                matrix += input.weights[j] * glm::make_mat4(palette.at(input.joints[j]).data());
+                if (input.weights[j] != 0)
+                    matrix += input.weights[j] * glm::make_mat4(palette.at(input.joints[j]).data());
             auto local = glm::make_vec4(input.position.data());
             if (input.normal[3] > 0)
             {
@@ -876,6 +856,7 @@ namespace render::detail
                 }
             }
             auto position = matrix * local;
+            out->vertices.push_back(source.vertices[i]);
             for (int k = 0; k < 3; ++k)
                 out->vertices[i].position[k] = position[k];
         }
