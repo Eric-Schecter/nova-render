@@ -240,6 +240,28 @@ int main(int argc, char** argv)
             }
         const auto               begin = std::chrono::steady_clock::now();
         render::detail::PickMesh mesh(data, true);
+        for (double direction : {-1., 1.})
+        {
+            std::vector<render::detail::InstanceData> rows;
+            mesh.AppendShadowRecords(rows, 0, 0, {direction, 0, 0});
+            const auto nodes = mesh.ShadowNodeCount();
+            uint32_t cursor = 0, visited = 0, triangles = 0;
+            while (cursor < nodes && visited < nodes)
+            {
+                const auto& row = rows[cursor];
+                ++visited;
+                if (row.uv[3] == 0)
+                {
+                    cursor = uint32_t(row.uv[0]);
+                    continue;
+                }
+                if (!triangles)
+                    require(direction > 0 ? row.baseColor[0] > 0 : row.baseColor[0] == 0, "Wrong first shadow leaf");
+                triangles += uint32_t(row.uv[3]);
+                cursor = uint32_t(row.baseColor[3]);
+            }
+            require(cursor == nodes && visited == nodes && triangles == triangleCount, "Broken shadow escape links");
+        }
         for (int i = 0; i < triangleCount; i += 137)
         {
             const auto h = mesh.Pick({double(i * 3) + .2, .2, 5}, {0, 0, -1}, 100);

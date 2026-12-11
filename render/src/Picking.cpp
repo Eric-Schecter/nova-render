@@ -220,6 +220,7 @@ namespace render::detail
             nodes_[index].left = left;
             nodes_[index].right = right;
             nodes_[index].count = 0;
+            nodes_[index].splitAxis = uint8_t(std::max(0, splitAxis));
             return index;
         };
         build(build, 0, uint32_t(triangles_.size()), 0);
@@ -263,6 +264,7 @@ namespace render::detail
             nodes_[index].left  = left;
             nodes_[index].right = right;
             nodes_[index].count = 0;
+            nodes_[index].splitAxis = uint8_t(axis);
         }
         return index;
     }
@@ -293,7 +295,7 @@ namespace render::detail
     }
 
     void PickMesh::AppendShadowRecords(
-      std::vector<InstanceData>& records, size_t shadowBase, float materialOffset) const
+      std::vector<InstanceData>& records, size_t shadowBase, float materialOffset, const PickVector& lightDirection) const
     {
         const size_t first = records.size();
         const size_t count = nodes_.size() + triangles_.size();
@@ -310,14 +312,19 @@ namespace render::detail
                 record.material[k] = float(node.maximum[k]);
             }
             record.baseColor[3] = float(next);
-            record.uv[0] = float(node.left);
-            record.uv[1] = float(node.right);
+            // Any-hit rays can stop at the first blocker. Visit the light-facing
+            // child first and thread the escape links in that same order.
+            const bool higherFirst = lightDirection[node.splitAxis] > 0;
+            const auto left = higherFirst ? node.right : node.left;
+            const auto right = higherFirst ? node.left : node.right;
+            record.uv[0] = float(left);
+            record.uv[1] = float(right);
             record.uv[2] = float(nodes_.size() + node.first);
             record.uv[3] = float(node.count);
             if (!node.count)
             {
-                self(self, node.left, node.right);
-                self(self, node.right, next);
+                self(self, left, right);
+                self(self, right, next);
             }
         };
         if (!nodes_.empty())

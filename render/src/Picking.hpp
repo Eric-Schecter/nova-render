@@ -23,7 +23,8 @@ namespace render::detail
     class PickMesh
     {
       public:
-        void AppendShadowRecords(std::vector<InstanceData>& records, size_t shadowBase, float materialOffset) const;
+        void AppendShadowRecords(std::vector<InstanceData>& records, size_t shadowBase, float materialOffset,
+                                 const PickVector& lightDirection = {}) const;
         uint32_t                           ShadowNodeCount() const { return uint32_t(nodes_.size()); }
         size_t ShadowTriangleCount() const { return triangles_.size(); }
         std::vector<uint32_t> ShadowRefitOrder(std::vector<uint32_t>& levelSizes) const;
@@ -37,6 +38,7 @@ namespace render::detail
         {
             PickVector minimum{}, maximum{};
             uint32_t   first = 0, count = 0, left = 0, right = 0;
+            uint8_t    splitAxis = 0;
         };
         uint32_t                         Build(uint32_t first, uint32_t count);
         void                             BuildSAH();

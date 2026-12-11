@@ -64,7 +64,17 @@ void EncodeShadowRefit(id<MTLCommandBuffer> command)
         if (cache.topology.lock() != job.topology || cache.root != root || cache.materialOffset != job.materialOffset)
         {
             std::vector<InstanceData> initial;
-            job.topology->AppendShadowRecords(initial, 0, job.materialOffset);
+            // Choose an order once per topology. A moving light can change its
+            // efficiency, but never invalidates bounds or requires a re-upload.
+            PickVector localLight{};
+            if (!lightCollectionActive && std::getenv("NOVA_METAL_LIGHT_FIRST_SHADOWS"))
+            {
+                const auto& normal = records[job.instance].normal;
+                for (int axis = 0; axis < 3; ++axis)
+                    for (int k = 0; k < 3; ++k)
+                        localLight[axis] += normal[axis * 4 + k] * directionalLight.direction[k];
+            }
+            job.topology->AppendShadowRecords(initial, 0, job.materialOffset, localLight);
             std::memcpy(records + root, initial.data(), initial.size() * sizeof(InstanceData));
             auto order = job.topology->ShadowRefitOrder(cache.levels);
             cache.order = [device newBufferWithBytes:order.data() length:order.size() * sizeof(uint32_t)
