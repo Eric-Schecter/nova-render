@@ -128,6 +128,11 @@ namespace render::detail
                     UploadModel();
                 else if (pendingIndexedMaterials)
                     UploadChangedIndexedTextures();
+                if (model && canopyIndexPending && std::getenv("NOVA_METAL_LEAF_PROXY"))
+                {
+                    canopyIndexPending = false;
+                    BuildCanopyIndices();
+                }
                 if (model && (!depth || depth.width != width || depth.height != height))
                 {
                     MTLTextureDescriptor* desc =
@@ -752,6 +757,8 @@ namespace render::detail
             if ((gpuModel != model && !pendingIndexedMaterials) || !vertices)
                 return;
             WaitIdle();
+            canopyIndexPending = false;
+            canopyIndices = nil; // A geometry edit can split previously identical vertices.
             std::memcpy(static_cast<ModelVertex*>([vertices contents]) + first, pose.data(),
                         pose.size() * sizeof(ModelVertex));
         }
@@ -883,6 +890,8 @@ namespace render::detail
 
         void UploadModel()
         {
+            canopyIndices = nil;
+            canopyIndexPending = true;
             const auto      shader = LoadShader(settings.shaderDirectory, "model.metallib");
             NSData*         data   = [NSData dataWithBytes:shader.data() length:shader.size()];
             dispatch_data_t blob =

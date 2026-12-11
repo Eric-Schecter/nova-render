@@ -282,12 +282,79 @@ void EncodeInstanceCull(id<MTLCommandBuffer> command, const SceneUniforms& unifo
     [encode endEncoding];
 }
 
+// The leaf proxy changes shadow casters only. Reuse exact vertex shader inputs
+// in the full-detail color and motion passes without reordering triangles.
+id<MTLBuffer> canopyIndices;
+bool          canopyIndexPending = false;
+
+void BuildCanopyIndices()
+{
+    const auto& mesh = model->vertices;
+    const auto& skin = model->skinInputs;
+    if (mesh.empty() || mesh.size() > UINT32_MAX || skin.size() < mesh.size())
+        return;
+
+    canopyIndices = [device newBufferWithLength:mesh.size() * sizeof(uint32_t)
+                                       options:MTLResourceStorageModeShared];
+    if (!canopyIndices)
+        return;
+    auto* indices = static_cast<uint32_t*>(canopyIndices.contents);
+    // Bounded cache. A collision only loses reuse. Expanded lines depend on adjacent IDs.
+    // Morph records are appended per vertex. Compare the referenced deltas
+    // and weight selectors, not just their distinct one-based offsets.
+    auto sameSkin = [&](SkinInput a, SkinInput b) {
+        if (a.normal[3] != b.normal[3])
+        {
+            if (!(a.normal[3] > 0 && b.normal[3] > 0))
+                return false;
+            const auto x = size_t(a.normal[3]) - 1;
+            const auto y = size_t(b.normal[3]) - 1;
+            if (x >= skin.size() || y >= skin.size())
+                return false;
+            const auto n = skin[x].joints[2];
+            if (n != skin[y].joints[2] || n > skin.size() - std::max(x, y)
+                || std::memcmp(&skin[x], &skin[y], n * sizeof(SkinInput)))
+                return false;
+            a.normal[3] = b.normal[3];
+        }
+        return !std::memcmp(&a, &b, sizeof(SkinInput));
+    };
+    std::array<uint32_t, 1024> recent{};
+    for (size_t i = 0; i < mesh.size(); ++i)
+    {
+        indices[i] = i;
+        if (mesh[i].uv1[2] > .5f)
+            continue;
+        uint32_t bits;
+        std::memcpy(&bits, mesh[i].position, sizeof(bits));
+        auto& slot = recent[(bits * 2654435761u) >> 22];
+        if (slot && i - (slot - 1) < 64
+            && !std::memcmp(&mesh[i], &mesh[slot - 1], sizeof(ModelVertex))
+            && sameSkin(skin[i], skin[slot - 1]))
+            indices[i] = slot - 1;
+        else
+            slot = i + 1;
+    }
+}
+
 void DrawScene(id<MTLRenderCommandEncoder> e, const AAPass& pass)
 {
     if (frameIndirect && !pass.outlineGroup)
         [e executeCommandsInBuffer:indirectCommands withRange:NSMakeRange(0, indirectLayout.size())];
     else
         DrawRasterInstances(pass, [&](const SceneDraw& draw, uint32_t count, uint32_t first) {
+            if (canopyIndices && !std::getenv("NOVA_METAL_UNINDEXED_CANOPY"))
+            {
+                [e drawIndexedPrimitives:MTLPrimitiveTypeTriangle
+                              indexCount:draw.vertexCount
+                               indexType:MTLIndexTypeUInt32
+                             indexBuffer:canopyIndices
+                       indexBufferOffset:draw.firstVertex * sizeof(uint32_t)
+                           instanceCount:count
+                              baseVertex:0
+                            baseInstance:first];
+                return;
+            }
             [e drawPrimitives:MTLPrimitiveTypeTriangle
                   vertexStart:draw.firstVertex
                   vertexCount:draw.vertexCount
