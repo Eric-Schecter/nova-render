@@ -10,6 +10,7 @@ export const materialTextureKeys = [
   'clearcoatRoughnessTexture',
   'clearcoatNormalTexture',
 ]
+const textureFields = [...materialTextureKeys, "transmissionTexture", "thicknessTexture", "specularTexture", "specularColorTexture", "sheenColorTexture", "sheenRoughnessTexture", "iridescenceTexture", "iridescenceThicknessTexture", "anisotropyTexture"]
 const defaults = [
   [255, 255, 255, 255],
   [128, 128, 255, 255],
@@ -218,7 +219,7 @@ export function validateMaterial(m) {
     range(out.hybridReflectionStrength, 1)
     out.hybridReflectionStrength = Math.fround(out.hybridReflectionStrength)
   }
-  for (const key of [...materialTextureKeys, "transmissionTexture", "thicknessTexture", "specularTexture", "specularColorTexture", "sheenColorTexture", "sheenRoughnessTexture", "iridescenceTexture", "iridescenceThicknessTexture", "anisotropyTexture"]) {
+  for (const key of textureFields) {
     const im = m[key]
     if (im == null) {
       out[key] = null
@@ -252,21 +253,26 @@ export function packMaterials(data) {
     (m) => m.clearcoatTexture || m.clearcoatRoughnessTexture || m.clearcoatNormalTexture || m.sheenColorTexture || m.sheenRoughnessTexture || m.iridescenceTexture || m.iridescenceThicknessTexture || m.anisotropyTexture,
   )
   const mapCount = texturedCoat ? materialTextureKeys.length : 5
-  let tile = 1
-  for (const m of materials)
-    for (let k = 0; k < mapCount; k++) {
-      const im = m[materialTextureKeys[k]] || defaults[k]
-      tile = Math.max(tile, im.width, im.height)
+  // Keep small helper materials at their own resolution when a single
+  // large tile dominates the atlas. Use the regular grid for mixed scenes.
+  const sizes = materials.map((m) => {
+    let size = 1
+    for (const key of textureFields) {
+      const image = m[key]
+      if (image) size = Math.max(size, image.width, image.height)
     }
-  for (const m of materials)
-    for (const image of [m.transmissionTexture, m.thicknessTexture, m.specularTexture, m.specularColorTexture, m.sheenColorTexture, m.sheenRoughnessTexture, m.iridescenceTexture, m.iridescenceThicknessTexture, m.anisotropyTexture])
-      if (image) tile = Math.max(tile, image.width, image.height)
-  tile = Math.min(tile, 2048)
+    return Math.min(size, 2048)
+  })
+  let tile = Math.max(...sizes)
+  const largest = sizes.indexOf(tile)
+  const small = Math.max(1, ...sizes.filter((_, i) => i !== largest))
+  const compact = atlas && sizes.length > 1 && tile >= 64 && (small + 4) * (sizes.length - 1) <= tile + 4 &&
+    small <= tile / 4
   const cols = Math.ceil(Math.sqrt(materials.length)),
     rows = Math.ceil(materials.length / cols)
   let stride = tile + 4,
-    width = cols * stride,
-    height = rows * stride
+    width = compact ? stride : cols * stride,
+    height = compact ? stride + small + 4 : rows * stride
   while (
     atlas &&
     tile > 1 &&
@@ -287,8 +293,11 @@ export function packMaterials(data) {
   data.materialRecords = new Float32Array(materials.length * 48)
   materials.forEach((m, i) => {
     const record = data.materialRecords.subarray(i * 48, (i + 1) * 48),
-      x = (i % cols) * stride,
-      y = Math.floor(i / cols) * stride
+      helper = compact && i !== largest,
+      size = helper ? small : tile,
+      extent = size + 4,
+      x = compact ? (helper ? (i < largest ? i : i - 1) * extent : 0) : (i % cols) * stride,
+      y = compact ? (helper ? stride : 0) : Math.floor(i / cols) * stride
     for (const k of [0, 5, 10, 15, 16, 21, 26, 31]) record[k] = 1
     // Material records reuse the unused world matrix.
     record.set(m.specularColorFactor ?? [1, 1, 1], 0)
@@ -339,7 +348,7 @@ export function packMaterials(data) {
       (m.alphaCutoff ?? 0.5) * 0.25
     record.set(
       atlas
-        ? [(tile - 1) / width, (tile - 1) / height, (x + 2.5) / width, (y + 2.5) / height]
+        ? [(size - 1) / width, (size - 1) / height, (x + 2.5) / width, (y + 2.5) / height]
         : [1, 1, 0, 0],
       44,
     )
@@ -347,13 +356,13 @@ export function packMaterials(data) {
       for (let k = 0; k < mapCount; k++) {
         const src = m[materialTextureKeys[k]] || defaults[k],
           dst = data.images[k].pixels
-        const coordinate = (p, size) =>
-          Math.round(Math.max(0, Math.min(1, (p - 2) / Math.max(1, tile - 1))) * (size - 1))
+        const coordinate = (p, sourceSize) =>
+          Math.round(Math.max(0, Math.min(1, (p - 2) / Math.max(1, size - 1))) * (sourceSize - 1))
         const columns = Int32Array.from(
-          { length: stride },
+          { length: extent },
           (_, px) => coordinate(px, src.width) * 4,
         )
-        for (let py = 0; py < stride; py++) {
+        for (let py = 0; py < extent; py++) {
           const sourceRow = coordinate(py, src.height) * src.width * 4
           let to = ((y + py) * width + x) * 4
           for (let px = 0; px < columns.length; px++) {

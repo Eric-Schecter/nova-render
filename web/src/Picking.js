@@ -44,12 +44,15 @@ export class PickMesh {
   build(first, count) {
     const minimum = [Infinity, Infinity, Infinity],
       maximum = [-Infinity, -Infinity, -Infinity]
+    // Scan the interleaved vertex buffer directly. Each triangle is visited
+    // at every level; allocating three arrays per visit dominated large imports.
+    const vertices = this.data.vertices
     for (let i = first; i < first + count; i++)
       for (let j = 0; j < 3; j++) {
-        const p = this.point(this.triangles[i], j)
+        const offset = this.triangles[i] * modelTriangleFloats + j * modelVertexFloats
         for (let k = 0; k < 3; k++) {
-          minimum[k] = Math.min(minimum[k], p[k])
-          maximum[k] = Math.max(maximum[k], p[k])
+          minimum[k] = Math.min(minimum[k], vertices[offset + k])
+          maximum[k] = Math.max(maximum[k], vertices[offset + k])
         }
       }
     const index = this.nodes.length,

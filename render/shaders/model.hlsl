@@ -2983,6 +2983,7 @@ float4 shadeDeferred(SkyOut input, bool gridVisible)
         s.toonIndex = uint(irradiance[3].w - pos.w);
         reflectionOverride = material.world._m32;
     }
+#ifndef NOVA_DEFERRED_RASTER_ONLY
     if (irradiance[1].w > .5)
     {
         // The independent AO pass has already multiplied material occlusion in the position attachment.
@@ -3067,6 +3068,7 @@ float4 shadeDeferred(SkyOut input, bool gridVisible)
             return float4(applyFog(displayRadiance(color), s.position), 1);
         }
     }
+#endif
     if (debug == 0)
         return shadeSurface(s);
     float3 value = 0;

@@ -164,6 +164,7 @@ for (const [name, vertexEntry, fragmentEntry] of [
   ['model-aa', 'VSMain', 'PSMain'],
   ['model-gbuffer', 'VSMain', 'GBufferPSMain'],
   ['model-oit', 'VSMain', 'OITPSMain'],
+  ['model-deferred-raster', 'SkyVSMain', 'DeferredPSMain'],
   ['model-deferred', 'SkyVSMain', 'DeferredPSMain'],
   ['model-deferred-half', 'SkyVSMain', 'DeferredPSMain'],
   ['model-hybrid-ao', 'SkyVSMain', 'HybridAOPSMain'],
@@ -192,14 +193,16 @@ for (const [name, vertexEntry, fragmentEntry] of [
     'model-hybrid-reflection',
   ].includes(name)
     ? blueNoiseSource + source
-    : source
+    : name === 'model-deferred-raster'
+      ? '#define NOVA_DEFERRED_RASTER_ONLY 1\n' + source
+      : source
   await writeRasterPass(name, shaderSource, {
     model: true,
     vertexEntry,
     fragmentEntry,
     optimizeModel: name === 'model-raster-shadow' || name.startsWith('model-hybrid-') || name.startsWith('model-deferred'),
   })
-  if (['model-aa', 'model-oit', 'model-deferred', 'model-deferred-half', 'model-hybrid-reflection'].includes(name)) {
+  if (['model-aa', 'model-oit', 'model-deferred-raster', 'model-deferred', 'model-deferred-half', 'model-hybrid-reflection'].includes(name)) {
     await writeRasterPass(name + '-no-sheen', disableSheen + shaderSource, {
       model: true, vertexEntry, fragmentEntry, optimizeModel: true,
     })

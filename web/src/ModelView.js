@@ -663,7 +663,11 @@ export async function createModelView(device, context, url, shaderURL, suppliedD
         if (programs.has(-4) && data.vertices.length)
           require('gbuffer', 'model-gbuffer', false, 1, false, true, true)
         if (programs.has(-5) && !(hybrid?.reflections && hybrid.halfResolutionReflections))
-          require('deferred', materialShader('model-deferred'), false, 1, false, true, false, true)
+          require(
+            hybrid ? 'deferred' : 'rasterDeferred',
+            materialShader(hybrid ? 'model-deferred' : 'model-deferred-raster'),
+            false, 1, false, true, false, true,
+          )
         if (programs.has(-6) && data.vertices.length)
           require('oit', materialShader('model-oit'), false, 1, false, true, false, false, true)
         if (rasterShadow)
@@ -893,7 +897,7 @@ export async function createModelView(device, context, url, shaderURL, suppliedD
                         : probeDeferred
                       : half
                         ? aaPipelines.deferredHalf
-                        : aaPipelines.deferred,
+                        : hybrid ? aaPipelines.deferred : aaPipelines.rasterDeferred,
           )
           pass.draw(3)
           return
