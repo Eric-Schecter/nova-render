@@ -84,10 +84,6 @@ export async function createModelView(device, context, url, shaderURL, suppliedD
     pathView
   try {
     const animator = createAnimationPlayer(data)
-    const forwardShader = shaderURL.replace(/model\.json$/, materialShader('model') + '.json')
-    const response = await fetch(forwardShader)
-    if (!response.ok) throw Error('Missing model shader package: ' + shaderURL)
-    const shader = await response.json()
     const makeBuffer = (bytes, usage, label) => {
       const buffer = device.createBuffer({
         label,
@@ -957,7 +953,7 @@ export async function createModelView(device, context, url, shaderURL, suppliedD
         if (disposed) throw Error('Model has been disposed')
         if (!pipeline) {
           // SMAA and deferred views never draw directly to the canvas.
-          pipeline = await sharedPipeline('forward', shader)
+          pipeline = await sharedPipeline('forward', await aaShader(materialShader('model')))
           if (disposed) throw Error('Model has been disposed')
         }
         if (data.skinInputs?.byteLength) device.queue.writeBuffer(joints, 0, data.jointMatrices)

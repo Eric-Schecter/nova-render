@@ -7,29 +7,34 @@ export const halfGBufferBindings = [...gBufferBindings, 32]
 // The preview and the full scene can use different model views. Share only
 // fixed raster passes, with one compatible entry per pass and device.
 const rasterPipelines = new WeakMap()
+const rasterSources = new WeakMap()
 
 // These layouts depend on the texture binding count, never on the bound
 // textures, mesh buffers or viewport size. The same descriptors serve both
 // explicit warm-up and the normal on-demand draw.
 export function createModelPipelines(device, textureCount, shaderURL, hasSheen) {
-  const aaShaders = new Map()
-  function aaShader(name) {
-    if (!aaShaders.has(name)) {
-      const path = shaderURL.slice(0, shaderURL.lastIndexOf('/') + 1) + name + '.json'
-      aaShaders.set(
-        name,
+  // A renderer owns one device and shader directory. Keep only the fixed
+  // preview passes across view changes, including their in-flight fetches.
+  const localSources = new Map()
+  function aaShader(name, shared = false) {
+    const path = shaderURL.slice(0, shaderURL.lastIndexOf('/') + 1) + name + '.json'
+    if (shared && !rasterSources.has(device)) rasterSources.set(device, new Map())
+    const sources = shared ? rasterSources.get(device) : localSources
+    if (!sources.has(path)) {
+      sources.set(
+        path,
         fetch(path)
           .then((response) => {
-            if (!response.ok) throw Error('Missing raster AA shader ' + name)
+            if (!response.ok) throw Error('Missing raster shader ' + name)
             return response.json().then(({ vert, frag }) => ({ vert, frag }))
           })
           .catch((error) => {
-            aaShaders.delete(name)
+            sources.delete(path)
             throw error
           }),
       )
     }
-    return aaShaders.get(name)
+    return sources.get(path)
   }
   const layout = device.createBindGroupLayout({
     entries: [
@@ -213,14 +218,14 @@ export function createModelPipelines(device, textureCount, shaderURL, hasSheen) 
     const variant = (name) => hasSheen ? name : name + '-no-sheen'
     switch (key) {
       case 'model1':
-        return sharedPipeline(key, await aaShader(variant('model-aa')), false, 1, false, true)
+        return sharedPipeline(key, await aaShader(variant('model-aa'), true), false, 1, false, true)
       case 'gbuffer':
-        return sharedPipeline(key, await aaShader('model-gbuffer'), false, 1, false, true, true)
+        return sharedPipeline(key, await aaShader('model-gbuffer', true), false, 1, false, true, true)
       case 'rasterDeferred':
-        return sharedPipeline(key, await aaShader(variant('model-deferred-raster')),
+        return sharedPipeline(key, await aaShader(variant('model-deferred-raster'), true),
           false, 1, false, true, false, true)
       case 'oit':
-        return sharedPipeline(key, await aaShader(variant('model-oit')),
+        return sharedPipeline(key, await aaShader(variant('model-oit'), true),
           false, 1, false, true, false, false, true)
       default:
         throw Error('Unknown model raster pass: ' + key)

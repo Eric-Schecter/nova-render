@@ -83,6 +83,9 @@ try {
     r.setRasterSettings({ pipeline: 'forward' })
     r.setViewportGrid({ enabled: false })
     await draw('forward-repeat')
+    const requestsFor = (file) => performance.getEntriesByType('resource')
+      .filter(({ name }) => name.endsWith('/' + file)).length
+    if (requestsFor('model-no-sheen.json')) throw Error('Unused direct shader fetched for AA')
     r.setAntiAliasing({ method: 'off' })
     await draw('direct')
     await draw('direct-repeat')
@@ -92,6 +95,9 @@ try {
     preview.setContinuousRendering(false)
     preview.setAntiAliasing({ method: 'smaa' })
     const before = builds
+    const sources = ['model-aa-no-sheen', 'model-gbuffer', 'model-deferred-raster-no-sheen', 'model-oit-no-sheen']
+      .map((name) => name + '.json')
+    const previousRequests = sources.map(requestsFor)
     const options = { deferred: true, transparency: true }
     await Promise.all([
       preview.prepareRasterPipelines(options),
@@ -107,6 +113,9 @@ try {
     }, 'red')
     if (await preview.drawFrame() !== 'rendered') throw Error('Missing transparent grid frame')
     if (builds !== warmed) throw Error('Repeated a precompiled raster pipeline')
+    for (const [index, file] of sources.entries())
+      if (requestsFor(file) !== previousRequests[index] + 1)
+        throw Error('Expected one shared request for ' + file)
     // A failed optional variant must be evicted, without evicting unrelated programs.
     let rejectOnce = true
     const build = GPUDevice.prototype.createRenderPipelineAsync
