@@ -12,7 +12,7 @@ export function instanceBVH(parts) {
   let size = count + Math.ceil(virtual / 4)
   for (const p of parts) {
     if (assets.has(p.assetId)) continue
-    const tree = buildBVH(p.vertices)
+    const tree = buildBVH(p.vertices, p.vertices.length >= 128 * T ? 'sah' : 'median')
     assets.set(p.assetId, { tree, root: size, tri: triangles })
     size += tree.count
     triangles += tree.originalIds.length

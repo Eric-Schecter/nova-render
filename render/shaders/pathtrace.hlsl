@@ -260,6 +260,13 @@ struct Hit
 static RayQuery<RAY_FLAG_NONE> query;
 #endif
 #ifdef NOVA_WEB_BVH
+// Parallel axes are checked separately, so a boundary ray never evaluates 0 * infinity.
+float3 slabInverse(float3 d)
+{
+    return rcp(float3(abs(d.x) < 1e-20 ? 1 : d.x,
+                      abs(d.y) < 1e-20 ? 1 : d.y,
+                      abs(d.z) < 1e-20 ? 1 : d.z));
+}
 float3 nodeTranslation(BVHNode n)
 {
     return asfloat(uint3(n.escape, n.first, n.metadata.w));
@@ -296,6 +303,7 @@ bool traceRay(float3 origin, float3 direction, float maxDistance, out Hit hit, b
     uint index    = 0;
     uint count    = asuint(parameters[25]).z;
     float3 worldOrigin = origin, worldDirection = direction;
+    float3 worldInverse = slabInverse(direction), invDirection = worldInverse;
     uint resume = 0, stop = count, offset = 0;
     while (true)
     {
@@ -308,24 +316,26 @@ bool traceRay(float3 origin, float3 direction, float maxDistance, out Hit hit, b
             offset = 0;
             origin = worldOrigin;
             direction = worldDirection;
+            invDirection = worldInverse;
             continue;
         }
         BVHNode node = nodes[index];
-        // Parallel slabs need an explicit branch: 0 * infinity would be NaN.
-        float nearT = .0005, farT = hit.distance;
-        bool  intersects = true;
-        for (uint axis = 0; axis < 3; ++axis)
+        float3 aT = (node.minimum - origin) * invDirection;
+        float3 bT = (node.maximum - origin) * invDirection;
+        float3 lo = min(aT, bT), hi = max(aT, bT);
+        bool intersects = true;
+        if (any(abs(direction) < 1e-20))
         {
-            if (abs(direction[axis]) < 1e-20)
-                intersects = intersects && origin[axis] >= node.minimum[axis] && origin[axis] <= node.maximum[axis];
-            else
-            {
-                float a = (node.minimum[axis] - origin[axis]) / direction[axis];
-                float b = (node.maximum[axis] - origin[axis]) / direction[axis];
-                nearT   = max(nearT, min(a, b));
-                farT    = min(farT, max(a, b));
-            }
+            [unroll] for (uint axis = 0; axis < 3; ++axis)
+                if (abs(direction[axis]) < 1e-20)
+                {
+                    intersects = intersects && origin[axis] >= node.minimum[axis] && origin[axis] <= node.maximum[axis];
+                    lo[axis] = 0;
+                    hi[axis] = hit.distance;
+                }
         }
+        float nearT = max(max(lo.x, lo.y), max(lo.z, .0005));
+        float farT = min(min(hi.x, hi.y), min(hi.z, hit.distance));
         if (!intersects || nearT > farT)
         {
             index = node.escape;
@@ -340,6 +350,7 @@ bool traceRay(float3 origin, float3 direction, float maxDistance, out Hit hit, b
             origin = float3(dot(inv.minimum, r), dot(inv.maximum, r), dot(asfloat(inv.metadata.xyz), r));
             direction = float3(dot(inv.minimum, worldDirection), dot(inv.maximum, worldDirection),
                                dot(asfloat(inv.metadata.xyz), worldDirection));
+            invDirection = slabInverse(direction);
             resume = node.escape;
             offset = node.first;
             index = node.metadata.y;
@@ -370,6 +381,7 @@ bool traceRay(float3 origin, float3 direction, float maxDistance, out Hit hit, b
             float  distance = dot(e2, q) / det;
             if (u >= 0 && v >= 0 && u + v <= 1 && distance >= .0005 && distance < hit.distance)
             {
+                if (shadowOnly) return true;
                 hit.distance  = distance;
                 hit.primitive = primitive + offset;
                 hit.bary      = float2(u, v);

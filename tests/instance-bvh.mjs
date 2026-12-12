@@ -46,3 +46,47 @@ test('shared local BLAS, distinct instance emitter IDs and TLAS-only refit', () 
   )
   assert.equal(words[0], 36)
 })
+
+test('large shared BLAS preserves threaded escapes and triangle identity across SAH splits', () => {
+  const count = 257
+  const vertices = new Float32Array(count * 60)
+  for (let i = 0; i < count; i++) {
+    for (let j = 0; j < 3; j++) {
+      const v = i * 60 + j * 20
+      vertices[v] = ((i * 173) % count) + (j === 1 ? 0.5 : 0)
+      vertices[v + 1] = j === 2 ? 1 : 0
+      vertices[v + 3] = 1
+    }
+  }
+  const tree = instanceBVH([
+    { ...part(0, 0), vertices },
+    { ...part(count, 30), vertices },
+  ])
+  const u = new Uint32Array(tree.nodes.buffer),
+    f = new Float32Array(u.buffer)
+  const root = u[12 + 9]
+  assert.equal(root, u[48 + 9])
+  const seen = new Set()
+  function walk(node) {
+    const p = node * 12,
+      escape = u[p + 3]
+    assert.ok(escape > node && escape <= u.length / 12)
+    if (!u[p + 8]) {
+      const right = walk(node + 1)
+      assert.equal(walk(right), escape)
+    } else {
+      assert.equal(escape, node + 1)
+      assert.ok(u[p + 8] <= 4)
+      for (let i = u[p + 7]; i < u[p + 7] + u[p + 8]; i++) {
+        const id = tree.originalIds[i]
+        assert.equal(tree.originalIds[count + i], id + count)
+        assert.equal(tree.vertices[i * 60], vertices[id * 60])
+        assert.ok(f[p] <= vertices[id * 60] && f[p + 4] >= vertices[id * 60] + 0.5)
+        seen.add(id)
+      }
+    }
+    return escape
+  }
+  assert.equal(walk(root), u.length / 12)
+  assert.equal(seen.size, count)
+})

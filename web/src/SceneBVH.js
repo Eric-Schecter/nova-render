@@ -1,7 +1,6 @@
 import { modelVertexFloats, modelTriangleFloats } from './ModelVertex.js'
 
 const binCount = 12
-const leafSize = 8
 
 function area(bounds, offset) {
   const x = bounds[offset + 3] - bounds[offset]
@@ -24,7 +23,7 @@ function extendBounds(target, at, source, from) {
 
 // Binned surface-area heuristic. Geometry order and the GPU record format are unchanged
 // apart from the permutation of primitives and the resulting bounds hierarchy.
-export function buildSceneSAH(vertices, triangles, nodes) {
+export function buildSceneSAH(vertices, triangles, nodes, leafSize = 8) {
   if (!triangles.length) return
   const triangleCapacity = vertices.length / modelTriangleFloats
   const bounds = new Float32Array(triangleCapacity * 6)

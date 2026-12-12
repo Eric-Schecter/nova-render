@@ -1,13 +1,27 @@
+import { buildSceneSAH } from './SceneBVH.js'
 import { modelVertexFloats, modelTriangleFloats } from './ModelVertex.js'
 // Depth-first threaded BVH: escape links avoid a fixed GPU traversal stack.
 // Leaves reorder whole triangles; material/normal/UV data stay together.
-export function buildBVH(vertices) {
+export function buildBVH(vertices, strategy = 'median') {
   if (
     !(vertices instanceof Float32Array) ||
     !vertices.length ||
     vertices.length % modelTriangleFloats
   )
     throw Error('BVH requires non-empty triangle vertices')
+  if (strategy === 'sah') {
+    const ordered = Array.from({ length: vertices.length / modelTriangleFloats }, (_, i) => i)
+    const nodes = []
+    buildSceneSAH(vertices, ordered, nodes, 4)
+    // Preorder layout: the right child's escape is the end of the entire subtree.
+    for (let i = nodes.length - 1; i >= 0; i--) {
+      const node = nodes[i]
+      node.escape = node.count ? i + 1 : nodes[node.right].escape
+      node.min = node.minimum
+      node.max = node.maximum
+    }
+    return packBVH(vertices, nodes, ordered)
+  }
   const triangles = Array.from({ length: vertices.length / modelTriangleFloats }, (_, id) => {
     const min = [Infinity, Infinity, Infinity],
       max = [-Infinity, -Infinity, -Infinity]
@@ -53,6 +67,10 @@ export function buildBVH(vertices) {
     return index
   }
   split(triangles)
+  return packBVH(vertices, nodes, ordered)
+}
+
+function packBVH(vertices, nodes, ordered) {
   const bytes = new ArrayBuffer(nodes.length * 48),
     floats = new Float32Array(bytes),
     words = new Uint32Array(bytes)
