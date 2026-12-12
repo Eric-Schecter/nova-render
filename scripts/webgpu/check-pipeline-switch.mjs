@@ -87,6 +87,43 @@ try {
     await draw('direct')
     await draw('direct-repeat')
     r.dispose()
+    // A new device must build its own pipelines, even for identical shader URLs.
+    const preview = await createRenderer({ canvas: document.querySelector('canvas') })
+    preview.setContinuousRendering(false)
+    preview.setAntiAliasing({ method: 'smaa' })
+    const before = builds
+    const options = { deferred: true, transparency: true }
+    await Promise.all([
+      preview.prepareRasterPipelines(options),
+      preview.prepareRasterPipelines(options),
+      preview.setScene([{ id: 'red', url: '/red.glb' }], [{ id: 'box', assetId: 'red' }]),
+    ])
+    if (builds - before !== 12) throw Error('Expected one build for each SMAA and model pass')
+    const warmed = builds
+    if (await preview.drawFrame() !== 'rendered') throw Error('Missing forward preview')
+    preview.setViewportGrid({ enabled: true })
+    await preview.setMaterial(0, {
+      ...preview.getMaterials('red')[0], alphaMode: 'BLEND', baseColor: [1, 0, 0, 0.75],
+    }, 'red')
+    if (await preview.drawFrame() !== 'rendered') throw Error('Missing transparent grid frame')
+    if (builds !== warmed) throw Error('Repeated a precompiled raster pipeline')
+    // A failed optional variant must be evicted, without evicting unrelated programs.
+    let rejectOnce = true
+    const build = GPUDevice.prototype.createRenderPipelineAsync
+    GPUDevice.prototype.createRenderPipelineAsync = function (desc) {
+      if (rejectOnce && desc.fragment.entryPoint === 'DeferredPSMain') {
+        rejectOnce = false
+        return Promise.reject(Error('test rejection'))
+      }
+      return build.call(this, desc)
+    }
+    const sheen = { forward: false, deferred: true, sheen: true }
+    const rejected = await preview.prepareRasterPipelines(sheen).then(() => false, () => true)
+    if (!rejected || rejectOnce) throw Error('Sheen must select a distinct deferred pipeline')
+    await preview.prepareRasterPipelines(sheen)
+    if (builds !== warmed + 1) throw Error('Pipeline retry rebuilt unrelated passes')
+    preview.dispose()
+    GPUDevice.prototype.createRenderPipelineAsync = original
     return rows
   }, source)
   assert.deepEqual(shadows, ['model-raster-shadow.json', 'model-hybrid-shadow.json'])

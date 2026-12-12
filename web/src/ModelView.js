@@ -1,5 +1,7 @@
 import { packToonRecords } from './MaterialData.js'
-import { canUseHalfReflections } from './RasterPipeline.js'
+import {
+  createModelPipelines, modelTextureBinding, gBufferBindings, halfGBufferBindings,
+} from './ModelPipelines.js'
 import { modelVertexFloats, modelTriangleFloats } from './ModelVertex.js'
 import { createHybridProbes, probeSceneBounds } from './HybridProbes.js'
 import { PickMesh } from './Picking.js'
@@ -12,9 +14,6 @@ import { loadSingleModel } from './GeometryLoader.js'
 import { sceneUniforms } from './ModelData.js'
 import { fallbackEnvironment } from './EnvironmentData.js'
 
-const modelTextureBinding = (i) => (i < 5 ? i + 2 : i + 23)
-const gBufferBindings = [17, 18, 19, 20, 21, 22, 23, 24, 31, 33, 34]
-const halfGBufferBindings = [...gBufferBindings, 32]
 function cubeTexture(device, data) {
   const texture = device.createTexture({
     size: [data.mips[0].size, data.mips[0].size, 6],
@@ -39,10 +38,6 @@ function cubeTexture(device, data) {
     throw error
   }
 }
-// The preview and the full scene can use different model views. Share only
-// fixed raster passes, with one compatible entry per pass and device.
-const rasterPipelines = new WeakMap()
-
 export async function createModelView(device, context, url, shaderURL, suppliedData, loadOptions) {
   const data = suppliedData || (await loadSingleModel(url, loadOptions)),
     resources = []
@@ -165,67 +160,12 @@ export async function createModelView(device, context, url, shaderURL, suppliedD
       )
     let lastScene, lastPalette, currentScene
     const aaPipelines = {}
-    const aaShaders = new Map()
-    function aaShader(name) {
-      if (!aaShaders.has(name)) {
-        const path = shaderURL.slice(0, shaderURL.lastIndexOf('/') + 1) + name + '.json'
-        aaShaders.set(
-          name,
-          fetch(path)
-            .then((response) => {
-              if (!response.ok) throw Error('Missing raster AA shader ' + name)
-              return response.json().then(({ vert, frag }) => ({ vert, frag }))
-            })
-            .catch((error) => {
-              aaShaders.delete(name)
-              throw error
-            }),
-        )
-      }
-      return aaShaders.get(name)
-    }
     let rayProvider, pathData
     let shadowClassify, shadowTrace, shadowWork
-    const layout = device.createBindGroupLayout({
-      entries: [
-        {
-          binding: 15,
-          visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT,
-          buffer: { type: 'uniform', minBindingSize: 384 },
-        },
-        { binding: 16, visibility: GPUShaderStage.VERTEX, buffer: { type: 'read-only-storage' } },
-        {
-          binding: 0,
-          visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT,
-          buffer: { type: 'uniform', minBindingSize: 384 },
-        },
-        { binding: 1, visibility: GPUShaderStage.VERTEX, buffer: { type: 'read-only-storage' } },
-        ...textures.map((_, i) => ({
-          binding: modelTextureBinding(i),
-          visibility: GPUShaderStage.FRAGMENT,
-          texture: { sampleType: 'float' },
-        })),
-        { binding: 7, visibility: GPUShaderStage.FRAGMENT, sampler: { type: 'filtering' } },
-        {
-          binding: 8,
-          visibility: GPUShaderStage.FRAGMENT,
-          texture: { sampleType: 'float', viewDimension: 'cube' },
-        },
-        {
-          binding: 9,
-          visibility: GPUShaderStage.FRAGMENT,
-          texture: { sampleType: 'float', viewDimension: 'cube' },
-        },
-        { binding: 10, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } },
-        { binding: 11, visibility: GPUShaderStage.VERTEX, buffer: { type: 'read-only-storage' } },
-        { binding: 12, visibility: GPUShaderStage.VERTEX, buffer: { type: 'read-only-storage' } },
-        {
-          binding: 14,
-          visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT,
-          buffer: { type: 'read-only-storage' },
-        },
-      ],
-    })
+    const {
+      layout, gBufferLayout, opaqueColorLayout, halfGBufferLayout, probeLayout,
+      pipelineFor, sharedPipeline, aaShader, rasterPass,
+    } = createModelPipelines(device, textures.length, shaderURL, hasSheen)
     const sampler = device.createSampler({
       minFilter: 'linear',
       magFilter: 'linear',
@@ -255,25 +195,6 @@ export async function createModelView(device, context, url, shaderURL, suppliedD
           { binding: 14, resource: { buffer: instanceBuffer } },
         ],
       })
-    const makeGBufferLayout = (bindings) =>
-      device.createBindGroupLayout({
-        entries: bindings.map((binding) => ({
-          binding,
-          visibility: GPUShaderStage.FRAGMENT,
-          texture: { sampleType: 'float' },
-        })),
-      })
-    const gBufferLayout = makeGBufferLayout(gBufferBindings)
-    const opaqueColorLayout = makeGBufferLayout([17])
-    const halfGBufferLayout = canUseHalfReflections(device.limits)
-      ? makeGBufferLayout(halfGBufferBindings)
-      : null
-    const probeLayout = device.createBindGroupLayout({
-      entries: [
-        { binding: 25, visibility: GPUShaderStage.FRAGMENT, buffer: { type: 'uniform' } },
-        { binding: 26, visibility: GPUShaderStage.FRAGMENT, buffer: { type: 'read-only-storage' } },
-      ],
-    })
     let probes,
       probeDeferred,
       probeDeferredHalf,
@@ -284,130 +205,9 @@ export async function createModelView(device, context, url, shaderURL, suppliedD
       probeLightingKey,
       probeEnabled
     let bindGroup = group(cube, backgroundCube)
-    async function pipelineFor(
-      shader,
-      sky = false,
-      samples = 1,
-      motion = false,
-      aa = false,
-      gbuffer = false,
-      deferred = false,
-      oit = false,
-      hybridShadow = false,
-      probe = false,
-      halfReflection = false,
-      halfCombine = false,
-      noDepth = false,
-    ) {
-      const vertex = device.createShaderModule({ code: shader.vert }),
-        fragment = device.createShaderModule({ code: shader.frag })
-      const surfaceLayout = halfCombine ? halfGBufferLayout : gBufferLayout
-      // Submit both modules and the pipeline together. Only a failed build
-      // needs the extra round trip for source diagnostics.
-      return device.createRenderPipelineAsync({
-        layout: device.createPipelineLayout({
-          bindGroupLayouts: probe
-            ? [layout, surfaceLayout, probeLayout]
-            : deferred || hybridShadow || halfReflection
-              ? [layout, surfaceLayout]
-              : oit
-                ? [layout, opaqueColorLayout]
-                : [layout],
-        }),
-        vertex: {
-          module: vertex,
-          entryPoint:
-            deferred || hybridShadow || halfReflection
-              ? 'SkyVSMain'
-              : motion
-                ? sky
-                  ? 'SkyVSMain'
-                  : 'MotionVSMain'
-                : sky
-                  ? 'SkyVSMain'
-                  : 'VSMain',
-        },
-        fragment: {
-          module: fragment,
-          entryPoint: halfReflection
-            ? halfReflection === 'ao'
-              ? 'HybridAOPSMain'
-              : 'HybridReflectionPSMain'
-            : hybridShadow
-              ? 'HybridShadowPSMain'
-              : oit
-                ? 'OITPSMain'
-                : deferred
-                  ? 'DeferredPSMain'
-                  : gbuffer
-                    ? 'GBufferPSMain'
-                    : motion
-                      ? sky
-                        ? 'SkyMotionPSMain'
-                        : 'MotionPSMain'
-                      : sky
-                        ? 'SkyPSMain'
-                        : 'PSMain',
-          targets: Array.from({ length: oit ? 2 : gbuffer ? 7 : hybridShadow ? 4 : 1 }, (_, i) => ({
-            ...(oit
-              ? {
-                  blend:
-                    i === 0
-                      ? {
-                          color: { srcFactor: 'one', dstFactor: 'one' },
-                          alpha: { srcFactor: 'one', dstFactor: 'one' },
-                        }
-                      : {
-                          color: { srcFactor: 'zero', dstFactor: 'one-minus-src-alpha' },
-                          alpha: { srcFactor: 'zero', dstFactor: 'one-minus-src-alpha' },
-                        },
-                }
-              : {}),
-            format: aa ? 'rgba16float' : navigator.gpu.getPreferredCanvasFormat(),
-          })),
-        },
-        primitive: { topology: 'triangle-list', cullMode: 'none' },
-        multisample: { count: samples },
-        ...(halfReflection || noDepth
-          ? {}
-          : {
-              depthStencil: {
-                format: 'depth32float',
-                depthWriteEnabled: !sky && !deferred && !oit && !hybridShadow,
-                depthCompare:
-                  sky || deferred || hybridShadow ? 'always' : oit ? 'less-equal' : 'less',
-              },
-            }),
-      }).catch(async (error) => {
-        const diagnostics = await Promise.all([vertex.getCompilationInfo(), fragment.getCompilationInfo()])
-        const errors = diagnostics.flatMap((info) => info.messages.filter((m) => m.type === 'error'))
-        if (errors.length) throw Error(errors.map((e) => e.message).join('\n'), { cause: error })
-        throw error
-      })
-    }
-    function sharedPipeline(key, source, ...options) {
-      let entries = rasterPipelines.get(device)
-      if (!entries) {
-        entries = new Map()
-        rasterPipelines.set(device, entries)
-      }
-      // Only the material texture count varies in these explicit layouts.
-      const entry = entries.get(key)
-      if (entry && entry.textureCount === textures.length &&
-          entry.vert === source.vert && entry.frag === source.frag) return entry.pending
-      const pending = pipelineFor(source, ...options)
-      entries.set(key, { vert: source.vert, frag: source.frag, textureCount: textures.length, pending })
-      pending.catch(() => {
-        if (entries.get(key)?.pending === pending) entries.delete(key)
-      })
-      return pending
-    }
-    async function prepareGridPipeline(key) {
-      if (aaPipelines[key]) return
-      const gbuffer = key === 'gbuffer'
-      const source = await aaShader(gbuffer ? 'model-gbuffer' : materialShader('model-deferred-raster'))
-      if (disposed) return
-      aaPipelines[key] = await sharedPipeline(key, source, false, 1, false, true, gbuffer, !gbuffer)
+    async function prepareRasterPass(key) {
+      if (aaPipelines[key] || disposed) return
+      aaPipelines[key] = await rasterPass(key)
     }
     let pipeline
     let rasterLights = null,
@@ -654,8 +454,8 @@ export async function createModelView(device, context, url, shaderURL, suppliedD
       // Overlap compilation with scene preparation when a grid is enabled.
       // Failed speculative builds are retried by the actual draw.
       prepareGrid() {
-        if (data.vertices.length) prepareGridPipeline('gbuffer').catch(() => {})
-        prepareGridPipeline('rasterDeferred').catch(() => {})
+        if (data.vertices.length) prepareRasterPass('gbuffer').catch(() => {})
+        prepareRasterPass('rasterDeferred').catch(() => {})
       },
       useDeferredMaterialLayers: !!hasSheen,
       setHybrid(settings) {
@@ -690,37 +490,36 @@ export async function createModelView(device, context, url, shaderURL, suppliedD
         const rasterShadow = passes.some((pass) => pass.program === -7 && !pass.sparseShadow)
         const needsSky = environment && settings.showBackground
         const pending = new Map()
+        const requireRaster = (key) => {
+          if (!aaPipelines[key] && !pending.has(key)) pending.set(key, prepareRasterPass(key))
+        }
         const require = (key, shader, ...options) => {
           if (!aaPipelines[key] && !pending.has(key))
             pending.set(
               key,
               aaShader(shader).then(async (source) => {
-                // The next import can return to the single-sample forward preview.
-                aaPipelines[key] = key === 'model1'
-                  ? await sharedPipeline(key, source, ...options)
-                  : await pipelineFor(source, ...options)
+                aaPipelines[key] = await pipelineFor(source, ...options)
               }),
             )
         }
         for (const pass of passes) {
           if (pass.program !== -1) continue
           const count = pass.ms ? 4 : 1
-          if (data.vertices.length)
-            require('model' + count, materialShader('model-aa'), false, count, false, true)
+          if (data.vertices.length) {
+            if (count === 1) requireRaster('model1')
+            else require('model4', materialShader('model-aa'), false, count, false, true)
+          }
           if (needsSky) require('sky' + count, 'sky-aa', true, count, false, true)
         }
         if (programs.has(-2)) {
           if (data.vertices.length) require('motion', 'model-motion', false, 1, true, true)
           if (needsSky) require('skyMotion', 'sky-motion', true, 1, true, true)
         }
-        if (programs.has(-4) && data.vertices.length && !aaPipelines.gbuffer)
-          pending.set('gbuffer', prepareGridPipeline('gbuffer'))
-        if (programs.has(-5) && !hybrid && !aaPipelines.rasterDeferred)
-          pending.set('rasterDeferred', prepareGridPipeline('rasterDeferred'))
+        if (programs.has(-4) && data.vertices.length) requireRaster('gbuffer')
+        if (programs.has(-5) && !hybrid) requireRaster('rasterDeferred')
         if (programs.has(-5) && hybrid && !(hybrid.reflections && hybrid.halfResolutionReflections))
           require('deferred', materialShader('model-deferred'), false, 1, false, true, false, true)
-        if (programs.has(-6) && data.vertices.length)
-          require('oit', materialShader('model-oit'), false, 1, false, true, false, false, true)
+        if (programs.has(-6) && data.vertices.length) requireRaster('oit')
         if (rasterShadow)
           require(
             halfShadows ? 'halfShadow' : hybrid ? 'hybridShadow' : 'shadowReplay',

@@ -11,7 +11,7 @@ import {
 } from './RasterPipeline.js'
 export { modelRasterPipelines, gBufferViews } from './RasterPipeline.js'
 import { copyFog, copyShadows } from './Atmosphere.js'
-import { packMaterials, validateMaterial, materialCapabilities } from './MaterialData.js'
+import { materialTextureKeys, packMaterials, validateMaterial, materialCapabilities } from './MaterialData.js'
 export { loadMaterialImage, toonPreset } from './MaterialData.js'
 import {
   cameraBasis,
@@ -30,6 +30,7 @@ import { defaultEnvironment, copyEnvironment, loadEnvironmentFile } from './Envi
 import { attachParameterPanel } from './ParameterPanel.js'
 import { defaultDirectionalLight, copyDirectionalLight, copySceneLights } from './Lighting.js'
 import { attachOrbitControls } from './OrbitControls.js'
+import { createModelPipelines } from './ModelPipelines.js'
 import { createModelView } from './ModelView.js'
 import { SceneData } from './SceneData.js'
 import { validateCamera, emptyModelData } from './ModelData.js'
@@ -288,11 +289,34 @@ class Renderer {
         true)
     )
   }
-  async #drawAA(width, height, onSubmitted, overlap) {
-    if (this.#requiresDeferredMaterialPass() && !canUseDeferred(this.#device.limits))
-      throw Error('Fabric sheen requires deferred WebGPU support')
-    if (!this.#model && this.#rasterSettings.pipeline === 'deferred')
-      throw Error('Deferred requires a model or scene')
+  // Compiles only the requested single-sample raster passes. The draw still
+  // chooses its own graph and shader variant from the real scene.
+  async prepareRasterPipelines({
+    forward = true, deferred = false, transparency = false, sheen = false,
+  } = {}) {
+    this.#check()
+    if (![forward, deferred, transparency, sheen].every((value) => typeof value === 'boolean'))
+      throw Error('Raster warm-up flags must be boolean')
+    if (deferred && !canUseDeferred(this.#device.limits))
+      throw Error('Deferred raster is unavailable')
+    if (this.#aaSettings.method !== 'smaa')
+      throw Error('Raster preview warm-up requires SMAA')
+    // Serialize view creation, not compilation, with setScene and drawFrame.
+    const view = await this.#enqueue(() => this.#ensureAAView())
+    this.#check()
+    const { rasterPass } = createModelPipelines(
+      this.#device, materialTextureKeys.length, this.#shaderDirectory.replace(/\/?$/, '/') + 'model.json', sheen,
+    )
+    // Prioritize the preview over the independent deferred and transparency passes.
+    await Promise.all([view.prepareSMAA(transparency), forward && rasterPass('model1')])
+    this.#check()
+    await Promise.all([
+      deferred && rasterPass('gbuffer'),
+      deferred && rasterPass('rasterDeferred'),
+      transparency && rasterPass('oit'),
+    ])
+  }
+  async #ensureAAView() {
     if (!this.#aaView) {
       const scene = {
           get hybrid() {
@@ -394,16 +418,29 @@ class Renderer {
           finish: () => this.#model?.finishAA(),
         },
         owner = this
-      this.#aaView = await createAntiAliasingView({
+      const view = await createAntiAliasingView({
         canvas: this.#sceneCanvas,
         shaderDirectory: this.#shaderDirectory,
         device: this.#device,
         context: this.#context,
         scene,
       })
+      if (this.#disposed) {
+        view.dispose()
+        this.#check()
+      }
+      this.#aaView = view
       this.#aaView.setAntiAliasing(this.#aaSettings)
       this.#aaView.setPostProcessing(this.#postSettings)
     }
+    return this.#aaView
+  }
+  async #drawAA(width, height, onSubmitted, overlap) {
+    if (this.#requiresDeferredMaterialPass() && !canUseDeferred(this.#device.limits))
+      throw Error('Fabric sheen requires deferred WebGPU support')
+    if (!this.#model && this.#rasterSettings.pipeline === 'deferred')
+      throw Error('Deferred requires a model or scene')
+    if (!this.#aaView) await this.#ensureAAView()
     const timedFrame = this.#device.features.has('timestamp-query') ? {
       frameId: this.#frameId,
       rasterShadows: this.#renderMode === 'raster' && this.#sceneModel

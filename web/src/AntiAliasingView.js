@@ -1187,6 +1187,16 @@ export async function createAntiAliasingView({
     return 'rendered'
   }
   return {
+    async prepareSMAA(transparency) {
+      check()
+      // Crop, edge detection, blending weights, neighborhood, final output.
+      const programs = [1, 3, 4, 5, 6, 8]
+      if (transparency) programs.push(29)
+      await Promise.all([
+        pipeline(8, 1, format),
+        ...programs.map((id) => pipeline(id, 1, 'rgba16float')),
+      ])
+    },
     getPassTiming: () => structuredClone(lastTiming),
     getReflectionProbe: () => copyProbe(probe),
     setReflectionProbe(value) {

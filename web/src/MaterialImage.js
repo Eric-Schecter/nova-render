@@ -179,8 +179,10 @@ export async function decodeMaterialImage(blob) {
   try {
     if (!bitmap.width || !bitmap.height || bitmap.width > 8192 || bitmap.height > 8192)
       throw Error('Material image dimensions must be 1..8192')
+    // This canvas is used only for CPU readback. Avoid waiting on concurrent
+    // WebGPU shader compilation for a GPU-backed drawImage/getImageData pair.
     const canvas = new OffscreenCanvas(bitmap.width, bitmap.height),
-      ctx = canvas.getContext('2d')
+      ctx = canvas.getContext('2d', { willReadFrequently: true })
     ctx.drawImage(bitmap, 0, 0)
     return {
       width: bitmap.width,

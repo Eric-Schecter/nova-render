@@ -3,7 +3,7 @@
 Install the precompiled release archive, then copy its runtime assets:
 
 ```sh
-npm install https://github.com/Eric-Schecter/nova-render/releases/download/v0.10.55/nova-render-web-0.10.55.tgz
+npm install https://github.com/Eric-Schecter/nova-render/releases/download/v0.10.56/nova-render-web-0.10.56.tgz
 npx nova-web-assets --out public/nova
 ```
 
@@ -38,6 +38,24 @@ No public distribution license has been assigned (`UNLICENSED`). Third-party not
 are in `licenses/`. The generated package is private to prevent accidental publishing.
 
 ## Static scene instances
+
+For a viewer that first draws a forward SMAA preview and then adds a deferred
+grid and transparent ground, start compilation while the GLBs load.
+
+```js
+renderer.setAntiAliasing({ method: 'smaa' })
+void renderer.prepareRasterPipelines({
+  deferred: renderer.getRasterCapabilities().deferred,
+  transparency: true,
+}).catch(console.warn)
+await renderer.setScene(assets, instances)
+await renderer.drawFrame()
+```
+
+This WebGPU hint requires SMAA and does not change the render settings. It
+prepares the forward preview first. Set `forward: false` to skip that pass or
+`sheen: true` for fabric materials. Deferred and transparency default to off.
+The draw selects the actual material variant and retries failed builds on demand.
 
 ```js
 await renderer.setScene(
