@@ -20,7 +20,7 @@ function cdf(weights) {
   if (result.length) result[result.length - 1] = 1
   return result
 }
-export function buildLightSampling(data, images, vertices, originalIds) {
+export function buildLightSampling(data, images, vertices, originalIds, localIds) {
   const emitters = Array.from({ length: Math.max(1, data.materials?.length || 0) }, (_, slot) => {
     const material = data.materials?.[slot],
       image = material
@@ -63,9 +63,13 @@ export function buildLightSampling(data, images, vertices, originalIds) {
   }
   const records = [],
     weights = []
-  for (let id = 0; id < vertices.length / modelTriangleFloats; id++) {
-    if (!emitters[Math.max(0, vertices[id * modelTriangleFloats + 3] - 1)].mean) continue
-    const a = id * modelTriangleFloats,
+  // Fixed local-area proposal. The shader converts PMFs to densities using
+  // current world-space triangle areas, even after nonuniform scaling.
+  const count = localIds?.length ?? vertices.length / modelTriangleFloats
+  for (let id = 0; id < count; id++) {
+    const local = localIds ? localIds[id] : id
+    if (!emitters[Math.max(0, vertices[local * modelTriangleFloats + 3] - 1)].mean) continue
+    const a = local * modelTriangleFloats,
       b = a + modelVertexFloats,
       c = b + modelVertexFloats,
       e = [0, 1, 2].map((k) => vertices[b + k] - vertices[a + k]),
@@ -96,8 +100,7 @@ export function buildLightSampling(data, images, vertices, originalIds) {
   }
   records.sort((a, b) => a.original - b.original)
   records.forEach((r) => weights.push(r.weight))
-  const distribution = cdf(weights),
-    count = vertices.length / modelTriangleFloats
+  const distribution = cdf(weights)
   // Header + emitter records + per-primitive PMFs + maximum 64² cubemap CDF.
   const words = new Uint32Array(8 + records.length * 4 + count + 6 * 64 * 64),
     floats = new Float32Array(words.buffer)

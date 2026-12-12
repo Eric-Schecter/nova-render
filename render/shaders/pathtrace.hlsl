@@ -259,6 +259,31 @@ struct Hit
 // reserving a traversal object for every inlined eye/light/shadow call site.
 static RayQuery<RAY_FLAG_NONE> query;
 #endif
+#ifdef NOVA_WEB_BVH
+float3 nodeTranslation(BVHNode n)
+{
+    return asfloat(uint3(n.escape, n.first, n.metadata.w));
+}
+#endif
+// Virtual primitive IDs keep per-instance light PDFs distinct for shared geometry.
+Vertex sceneVertex(uint id, uint cornerIndex)
+{
+#ifdef NOVA_WEB_BVH
+    uint table = nodes[0].metadata.w;
+    if (table != 0)
+    {
+        uint leaf = nodes[table + id / 4].metadata[id % 4];
+        Vertex v = vertices[(id - nodes[leaf].first) * 3 + cornerIndex];
+        BVHNode m = nodes[leaf + 1], n = nodes[leaf + 2];
+        float3 p = v.position.xyz, a = v.normal.xyz;
+        v.position.xyz = m.minimum*p.x + m.maximum*p.y + asfloat(m.metadata.xyz)*p.z + nodeTranslation(m);
+        float3 normal = n.minimum*a.x + n.maximum*a.y + asfloat(n.metadata.xyz)*a.z;
+        v.normal.xyz = normal * rsqrt(max(dot(normal, normal), 1e-30));
+        return v;
+    }
+#endif
+    return vertices[id * 3 + cornerIndex];
+}
 bool traceRay(float3 origin, float3 direction, float maxDistance, out Hit hit, bool shadowOnly = false)
 {
     // Hardware queries require TMax >= TMin, including sources inside the bias region.
@@ -270,8 +295,21 @@ bool traceRay(float3 origin, float3 direction, float maxDistance, out Hit hit, b
     bool found    = false;
     uint index    = 0;
     uint count    = asuint(parameters[25]).z;
-    while (index < count)
+    float3 worldOrigin = origin, worldDirection = direction;
+    uint resume = 0, stop = count, offset = 0;
+    while (true)
     {
+        if (index >= stop)
+        {
+            if (!resume) break;
+            index = resume;
+            resume = 0;
+            stop = count;
+            offset = 0;
+            origin = worldOrigin;
+            direction = worldDirection;
+            continue;
+        }
         BVHNode node = nodes[index];
         // Parallel slabs need an explicit branch: 0 * infinity would be NaN.
         float nearT = .0005, farT = hit.distance;
@@ -291,6 +329,21 @@ bool traceRay(float3 origin, float3 direction, float maxDistance, out Hit hit, b
         if (!intersects || nearT > farT)
         {
             index = node.escape;
+            continue;
+        }
+        if (node.metadata.y != 0)
+        {
+            if (shadowOnly && node.metadata.z != 0) { index = node.escape; continue; }
+            // Inverse rows. Keep the local direction unnormalized so t stays in world units.
+            BVHNode inv = nodes[index + 2];
+            float3 r = worldOrigin - nodeTranslation(nodes[index + 1]);
+            origin = float3(dot(inv.minimum, r), dot(inv.maximum, r), dot(asfloat(inv.metadata.xyz), r));
+            direction = float3(dot(inv.minimum, worldDirection), dot(inv.maximum, worldDirection),
+                               dot(asfloat(inv.metadata.xyz), worldDirection));
+            resume = node.escape;
+            offset = node.first;
+            index = node.metadata.y;
+            stop = nodes[index].escape;
             continue;
         }
         if (node.metadata.x == 0)
@@ -318,7 +371,7 @@ bool traceRay(float3 origin, float3 direction, float maxDistance, out Hit hit, b
             if (u >= 0 && v >= 0 && u + v <= 1 && distance >= .0005 && distance < hit.distance)
             {
                 hit.distance  = distance;
-                hit.primitive = primitive;
+                hit.primitive = primitive + offset;
                 hit.bary      = float2(u, v);
                 found         = true;
             }
@@ -506,8 +559,8 @@ float emitterPdf(uint primitive, float3 origin, float3 position)
     float pmf = asfloat(texels[texels[h + 2] + primitive]);
     if (pmf <= 0)
         return 0;
-    float3 a = vertices[primitive * 3].position.xyz, b = vertices[primitive * 3 + 1].position.xyz,
-           c            = vertices[primitive * 3 + 2].position.xyz;
+    float3 a = sceneVertex(primitive, 0).position.xyz, b = sceneVertex(primitive, 1).position.xyz,
+           c            = sceneVertex(primitive, 2).position.xyz;
     float3 crossProduct = cross(b - a, c - a), delta = position - origin;
     float  area = .5 * length(crossProduct), distance2 = dot(delta, delta);
     float  cosine = abs(dot(normalize(crossProduct), -normalize(delta)));
@@ -570,7 +623,7 @@ static PathVertex eyeVertices[9];
 static PathVertex lightVertices[9];
 PathVertex        pathVertex(Hit hit, float3 origin, float3 direction)
 {
-    Vertex a = vertices[hit.primitive * 3], b = vertices[hit.primitive * 3 + 1], c = vertices[hit.primitive * 3 + 2];
+    Vertex a = sceneVertex(hit.primitive, 0), b = sceneVertex(hit.primitive, 1), c = sceneVertex(hit.primitive, 2);
     float3 bary = float3(1 - hit.bary.x - hit.bary.y, hit.bary);
     float2 uv   = a.uv.xy * bary.x + b.uv.xy * bary.y + c.uv.xy * bary.z;
     float3 e = b.position.xyz - a.position.xyz, f = c.position.xyz - a.position.xyz;
@@ -734,7 +787,7 @@ bool sampleLight(
     {
         uint   record    = texels[h + 1] + 4 * selectLightCDF(texels[h + 1], texels[h], 4, random(state));
         uint   primitive = texels[record + 2];
-        Vertex a = vertices[primitive * 3], b = vertices[primitive * 3 + 1], c = vertices[primitive * 3 + 2];
+        Vertex a = sceneVertex(primitive, 0), b = sceneVertex(primitive, 1), c = sceneVertex(primitive, 2);
         float  r = sqrt(random(state)), s = random(state);
         float3 bary     = float3(1 - r, r * (1 - s), r * s);
         float3 position = a.position.xyz * bary.x + b.position.xyz * bary.y + c.position.xyz * bary.z;
@@ -1274,8 +1327,8 @@ float sourcePdf(PathVertex p)
 {
     if (deltaSource(p))
         return 1; // Discrete position mass; group selection is applied separately.
-    float3 a = vertices[p.primitive * 3].position.xyz, b = vertices[p.primitive * 3 + 1].position.xyz,
-           c   = vertices[p.primitive * 3 + 2].position.xyz;
+    float3 a = sceneVertex(p.primitive, 0).position.xyz, b = sceneVertex(p.primitive, 1).position.xyz,
+           c   = sceneVertex(p.primitive, 2).position.xyz;
     float area = .5 * length(cross(b - a, c - a));
     return area > 0 ? asfloat(texels[texels[lightHeader() + 2] + p.primitive]) / area : 0;
 }
@@ -1301,9 +1354,9 @@ bool sampleSource(inout uint state, out PathVertex emitter, out float3 origin, o
         source.primitive = primitive;
         source.bary      = bary.yz;
         source.distance  = 0;
-        float3 position  = vertices[primitive * 3].position.xyz * bary.x
-                          + vertices[primitive * 3 + 1].position.xyz * bary.y
-                          + vertices[primitive * 3 + 2].position.xyz * bary.z;
+        float3 position  = sceneVertex(primitive, 0).position.xyz * bary.x
+                          + sceneVertex(primitive, 1).position.xyz * bary.y
+                          + sceneVertex(primitive, 2).position.xyz * bary.z;
         emitter   = pathVertex(source, position, float3(0, 0, 1));
         float pdf = sourcePdf(emitter) / groups;
         if (pdf <= 0)
@@ -1676,9 +1729,9 @@ float3 photonCamera(float3 origin, float3 direction, inout uint state, uint boun
             lightHit.primitive = primitive;
             lightHit.bary      = bary.yz;
             lightHit.distance  = 0;
-            float3 lp          = vertices[primitive * 3].position.xyz * bary.x
-                        + vertices[primitive * 3 + 1].position.xyz * bary.y
-                        + vertices[primitive * 3 + 2].position.xyz * bary.z;
+            float3 lp          = sceneVertex(primitive, 0).position.xyz * bary.x
+                        + sceneVertex(primitive, 1).position.xyz * bary.y
+                        + sceneVertex(primitive, 2).position.xyz * bary.z;
             PathVertex light = pathVertex(lightHit, lp, float3(0, 0, 1));
             float3     delta = lp - p.position;
             l                = normalize(delta);
@@ -1907,8 +1960,8 @@ void mltTransition(inout uint rng, inout float3 value, inout float intensity, in
         float4 guide = float4(0, 0, 0, -1);
         if (traceCamera(origin, direction, hit))
         {
-            Vertex a = vertices[hit.primitive * 3], b = vertices[hit.primitive * 3 + 1],
-                   c       = vertices[hit.primitive * 3 + 2];
+            Vertex a = sceneVertex(hit.primitive, 0), b = sceneVertex(hit.primitive, 1),
+                   c       = sceneVertex(hit.primitive, 2);
             float3 weights = float3(1 - hit.bary.x - hit.bary.y, hit.bary);
             guide          = float4(
               normalize(a.normal.xyz * weights.x + b.normal.xyz * weights.y + c.normal.xyz * weights.z), hit.distance);

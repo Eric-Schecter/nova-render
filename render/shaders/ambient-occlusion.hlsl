@@ -66,8 +66,8 @@ float3 aoMipPosition(uint2 pixel, uint level)
     float4 guide = float4(0, 0, 0, -1);
     if (traceCamera(aoOrigin(float2(id.xy)), ray, hit))
     {
-        Vertex a = vertices[hit.primitive * 3], b = vertices[hit.primitive * 3 + 1],
-               c = vertices[hit.primitive * 3 + 2];
+        Vertex a = sceneVertex(hit.primitive, 0), b = sceneVertex(hit.primitive, 1),
+               c = sceneVertex(hit.primitive, 2);
         float3 n = normalize(cross(b.position.xyz - a.position.xyz, c.position.xyz - a.position.xyz));
         if (dot(n, ray) > 0)
             n = -n;

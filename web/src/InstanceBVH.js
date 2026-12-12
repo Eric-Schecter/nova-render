@@ -1,23 +1,72 @@
 import { buildBVH } from './BVH.js'
-import { modelTriangleFloats as T, modelVertexFloats as V } from './ModelVertex.js'
+import { modelTriangleFloats as T } from './ModelVertex.js'
 
-// Keep the existing threaded GPU layout. The upper tree points directly into
-// contiguous instance subtrees, whose vertices remain in world space.
+// Threaded TLAS prefix, four primitive-to-leaf indices per lookup record,
+// then immutable asset BLASes. Each TLAS leaf skips its two affine records.
 export function instanceBVH(parts) {
-  const items = parts.map((part, index) => {
-    const tree = buildBVH(part.vertices)
-    return { index, tree, box: new Float32Array(tree.nodes.buffer, 0, 8) }
-  })
-  const count = items.reduce((n, i) => n + i.tree.count, items.length - 1)
-  const nodes = new Uint8Array(count * 48),
+  const assets = new Map()
+  let triangles = 0,
+    virtual = 0
+  const count = 4 * parts.length - 1
+  for (const p of parts) virtual += p.vertices.length / T
+  let size = count + Math.ceil(virtual / 4)
+  for (const p of parts) {
+    if (assets.has(p.assetId)) continue
+    const tree = buildBVH(p.vertices)
+    assets.set(p.assetId, { tree, root: size, tri: triangles })
+    size += tree.count
+    triangles += tree.originalIds.length
+  }
+  if (size * 48 > 128 * 1024 * 1024) throw Error('Ray scene node table exceeds 128 MiB')
+  const nodes = new Uint8Array(size * 48),
     f = new Float32Array(nodes.buffer),
     u = new Uint32Array(nodes.buffer)
-  const vertices = new Float32Array(parts.reduce((n, p) => n + p.vertices.length, 0))
-  const originalIds = [],
-    spans = [],
+  const vertices = new Float32Array(triangles * T)
+  for (const entry of assets.values()) {
+    const { tree, root, tri } = entry
+    vertices.set(tree.vertices, tri * T)
+    nodes.set(tree.nodes, root * 48)
+    for (let i = root * 12; i < (root + tree.count) * 12; i += 12) {
+      u[i + 3] += root
+      u[i + 7] += tri
+    }
+    entry.ids = tree.originalIds
+    delete entry.tree
+  }
+  const originalIds = new Uint32Array(virtual),
+    localIds = new Uint32Array(virtual)
+  const leaves = [],
     branches = []
-  let cursor = 0,
-    tri = 0
+  function bounds(p, root) {
+    const box = new Float32Array(8)
+    for (let k = 0; k < 3; k++) {
+      let lo = p.world[k + 12],
+        hi = lo
+      for (let j = 0; j < 3; j++) {
+        const a = f[root * 12 + j] * p.world[j * 4 + k],
+          b = f[root * 12 + j + 4] * p.world[j * 4 + k]
+        lo += Math.min(a, b)
+        hi += Math.max(a, b)
+      }
+      const pad = 1e-6 * Math.max(1, Math.abs(lo), Math.abs(hi))
+      box[k] = lo - pad
+      box[k + 4] = hi + pad
+    }
+    if (!box.every(Number.isFinite)) throw Error('Invalid ray instance bounds')
+    return box
+  }
+  function matrix(i, m) {
+    for (let k = 0; k < 12; k++) f[i + k] = k % 4 === 3 ? m[12 + (k >> 2)] : m[k]
+  }
+  function update(i, p, box) {
+    for (let k = 0; k < 3; k++) {
+      f[i + k] = box[k]
+      f[i + 4 + k] = box[k + 4]
+    }
+    u[i + 10] = p.castShadow === false ? 1 : 0
+    matrix(i + 12, p.world)
+    matrix(i + 24, p.normal)
+  }
   function join(i) {
     const a = i + 12,
       b = u[a + 3] * 12
@@ -26,24 +75,28 @@ export function instanceBVH(parts) {
       f[i + 4 + k] = Math.max(f[a + 4 + k], f[b + 4 + k])
     }
   }
+  let cursor = 0
   function emit(list) {
-    const base = cursor,
-      i = base * 12
+    const leaf = cursor++,
+      i = leaf * 12
     if (list.length === 1) {
-      const { index, tree } = list[0]
-      nodes.set(tree.nodes, base * 48)
-      vertices.set(tree.vertices, tri * T)
-      spans[index] = { base, end: base + tree.count, tri, ids: tree.originalIds }
-      for (const id of tree.originalIds) originalIds.push(parts[index].first + id)
-      cursor += tree.count
-      for (let j = i; j < cursor * 12; j += 12) {
-        u[j + 3] += base
-        u[j + 7] += tri
-      }
-      tri += tree.originalIds.length
+      const { index, box } = list[0],
+        p = parts[index],
+        { root, tri, ids } = assets.get(p.assetId)
+      leaves[index] = i
+      cursor += 2
+      u[i + 3] = cursor
+      u[i + 7] = p.first - tri
+      u[i + 9] = root
+      update(i, p, box)
+      ids.forEach((id, j) => {
+        const v = p.first + j
+        u[(count + (v >> 2)) * 12 + 8 + (v & 3)] = leaf
+        originalIds[v] = p.first + id
+        localIds[v] = tri + j
+      })
       return
     }
-    cursor++
     const extent = [0, 1, 2].map(
       (k) =>
         list.reduce((n, v) => Math.max(n, v.box[k + 4]), -Infinity) -
@@ -58,38 +111,16 @@ export function instanceBVH(parts) {
     join(i)
     branches.push(i)
   }
-  emit(items)
+  emit(parts.map((p, index) => ({ index, box: bounds(p, assets.get(p.assetId).root) })))
+  u[11] = count
   function refit(next) {
-    const changed = []
-    next.forEach((part, index) => {
-      if (part === parts[index]) return
-      const span = spans[index]
-      changed.push(span)
-      span.ids.forEach((id, j) =>
-        vertices.set(part.vertices.subarray(id * T, (id + 1) * T), (span.tri + j) * T),
-      )
-      for (let j = span.end - 1; j >= span.base; j--) {
-        const i = j * 12,
-          n = u[i + 8]
-        if (!n) {
-          join(i)
-          continue
-        }
-        for (let k = 0; k < 3; k++) {
-          let lo = Infinity,
-            hi = -Infinity
-          for (let p = u[i + 7] * T + k, end = p + n * T; p < end; p += V) {
-            lo = Math.min(lo, vertices[p])
-            hi = Math.max(hi, vertices[p])
-          }
-          f[i + k] = lo
-          f[i + 4 + k] = hi
-        }
-      }
+    next.forEach((p, index) => {
+      if (p === parts[index]) return
+      const i = leaves[index]
+      update(i, p, bounds(p, u[i + 9]))
     })
     for (const i of branches) join(i)
     parts = next
-    return { changed, branches }
   }
-  return { count, nodes, vertices, originalIds, refit }
+  return { count, nodes, vertices, originalIds, localIds, refit }
 }

@@ -730,11 +730,9 @@ export class SceneData {
       this.pickInstances.map((i) => [i.assetId, i.world, i.castShadow !== false]),
     )
     if (this.rayCache && this.raySource === this.model && this.rayKey === key) return this.rayCache
+    const assets = new Set(this.pickInstances.map((i) => i.assetId))
     let count = 0
-    for (const i of this.pickInstances) {
-      const m = this.meshes.get(i.assetId)
-      count += m.count
-    }
+    for (const id of assets) count += this.meshes.get(id).count
     if (count * modelVertexFloats * Float32Array.BYTES_PER_ELEMENT > 128 * 1024 * 1024)
       throw Error('Ray scene geometry exceeds 128 MiB')
     const previous = this.raySource === this.model ? this.rayCache?.parts : null
@@ -753,22 +751,19 @@ export class SceneData {
         first += mesh.count / 3
         continue
       }
-      const vertices = new Float32Array(mesh.count * modelVertexFloats)
-      let offset = 0
-      for (let j = 0; j < mesh.count; j++) {
-        const at = (mesh.first + j) * modelVertexFloats,
-          v = this.model.vertices.subarray(at, at + modelVertexFloats)
-        vertices.set(v, offset)
-        for (let k = 0; k < 3; k++)
-          vertices[offset + k] = w[k] * v[0] + w[4 + k] * v[1] + w[8 + k] * v[2] + w[12 + k]
-        const normal = [0, 1, 2].map((k) => n[k] * v[4] + n[4 + k] * v[5] + n[8 + k] * v[6]),
-          length = Math.hypot(...normal)
-        for (let k = 0; k < 3; k++) vertices[offset + 4 + k] = length ? normal[k] / length : 0
-        vertices[offset + 10] = i.castShadow === false ? -1 : 0
-        offset += modelVertexFloats
-      }
-      if (!vertices.every(Number.isFinite)) throw Error('Ray scene transform overflows float32')
-      parts.push({ stamp, first, assetId: i.assetId, vertices })
+      const vertices = this.model.vertices.subarray(
+        mesh.first * modelVertexFloats,
+        (mesh.first + mesh.count) * modelVertexFloats,
+      )
+      parts.push({
+        stamp,
+        first,
+        assetId: i.assetId,
+        vertices,
+        world: w,
+        normal: n,
+        castShadow: i.castShadow,
+      })
       first += mesh.count / 3
     }
     if (!parts.length) {
@@ -777,11 +772,13 @@ export class SceneData {
         vertices[j * modelVertexFloats + 3] = 1
         vertices[j * modelVertexFloats + 5] = 1
       }
-      parts.push({ first: 0, vertices })
+      const identity = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
+      parts.push({ first: 0, vertices, world: identity, normal: identity })
     }
+    const rayBase = previous ? this.rayCache.rayBase : {}
     this.raySource = this.model
     this.rayKey = key
-    this.rayCache = { ...this.model, parts, rayBase: this.model }
+    this.rayCache = { ...this.model, parts, rayBase }
     return this.rayCache
   }
   getMaterials(id) {

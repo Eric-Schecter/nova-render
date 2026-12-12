@@ -1,4 +1,3 @@
-import { modelTriangleFloats } from './ModelVertex.js'
 import { instanceBVH } from './InstanceBVH.js'
 import { lightRecords } from './Lighting.js'
 import { copyAmbientOcclusion } from './AmbientOcclusion.js'
@@ -179,7 +178,7 @@ export async function createPathView(device, data, shaderDirectory, { linearOutp
         }
       }
     }
-    const lights = buildLightSampling(data, images, bvh.vertices, bvh.originalIds)
+    const lights = buildLightSampling(data, images, bvh.vertices, bvh.originalIds, bvh.localIds)
     lights.words[7] = coatOffset
     metadata[3] = total / 4
     // Distribution offsets are absolute words in the existing material buffer.
@@ -327,28 +326,8 @@ export async function createPathView(device, data, shaderDirectory, { linearOutp
           )
         )
           return false
-        const { changed, branches } = bvh.refit(next.parts)
-        const updated = buildLightSampling(next, images, bvh.vertices, bvh.originalIds).words
-        if (updated.length !== lights.words.length) {
-          bvh.refit(data.parts)
-          return false
-        }
-        // Preserve the environment distribution, which does not depend on transforms.
-        lights.words[5] = updated[5]
-        lights.words.set(updated.subarray(8, updated[3]), 8)
-        device.queue.writeBuffer(material, total, lights.words, 0, updated[3])
-        for (const { base, end, tri, ids } of changed) {
-          device.queue.writeBuffer(nodes, base * 48, bvh.nodes, base * 48, (end - base) * 48)
-          device.queue.writeBuffer(
-            vertices,
-            tri * modelTriangleFloats * 4,
-            bvh.vertices,
-            tri * modelTriangleFloats,
-            ids.length * modelTriangleFloats,
-          )
-        }
-        if (branches.length > 64) device.queue.writeBuffer(nodes, 0, bvh.nodes)
-        else for (const i of branches) device.queue.writeBuffer(nodes, i * 4, bvh.nodes, i * 4, 48)
+        bvh.refit(next.parts)
+        device.queue.writeBuffer(nodes, 0, bvh.nodes, 0, bvh.count * 48)
         data = next
         samples = 0
         return true
