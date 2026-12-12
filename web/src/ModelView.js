@@ -5,7 +5,7 @@ import {
 import { modelVertexFloats, modelTriangleFloats } from './ModelVertex.js'
 import { createHybridProbes, probeSceneBounds } from './HybridProbes.js'
 import { PickMesh } from './Picking.js'
-import { lightRecords } from './Lighting.js'
+import { lightRecords, maxSceneLights } from './Lighting.js'
 import { copyFog, copyShadows } from './Atmosphere.js'
 import { materialMipmaps, encodeMaterialMips } from './TextureFiltering.js'
 import { createAnimationPlayer, poseAnimationGeometry } from './AnimationData.js'
@@ -84,16 +84,21 @@ export async function createModelView(device, context, url, shaderURL, suppliedD
     pathView
   try {
     const animator = createAnimationPlayer(data)
-    const makeBuffer = (bytes, usage, label) => {
+    const allocateBuffer = (size, usage, label) => {
       const buffer = device.createBuffer({
         label,
-        size: Math.max(modelVertexFloats * Float32Array.BYTES_PER_ELEMENT, bytes.byteLength),
+        size: Math.max(modelVertexFloats * Float32Array.BYTES_PER_ELEMENT, size),
         usage: usage | GPUBufferUsage.COPY_DST,
       })
       resources.push(buffer)
+      return buffer
+    }
+    const makeBuffer = (bytes, usage, label) => {
+      const buffer = allocateBuffer(bytes.byteLength, usage, label)
       if (bytes.byteLength) device.queue.writeBuffer(buffer, 0, bytes)
       return buffer
     }
+    let sliceStart = performance.now()
     const vertices = makeBuffer(data.vertices, GPUBufferUsage.STORAGE, 'Nova bind vertices'),
       uniform = makeBuffer(new Float32Array(96), GPUBufferUsage.UNIFORM, 'Nova scene uniforms'),
       skin = makeBuffer(
@@ -109,7 +114,6 @@ export async function createModelView(device, context, url, shaderURL, suppliedD
       textures = []
     let mipEncoder
     // Leave room for input between large atlas uploads during scene creation.
-    let sliceStart = performance.now()
     for (const [slot, image] of data.images.entries()) {
       const gpuMips = image.pixels && image.width * image.height >= 2048 * 2048
       const levels = gpuMips ? [image] : materialMipmaps(image, slot)
@@ -135,8 +139,9 @@ export async function createModelView(device, context, url, shaderURL, suppliedD
         mipEncoder ??= device.createCommandEncoder()
         encodeMaterialMips(device, mipEncoder, texture)
       }
-      if (globalThis.scheduler?.yield && performance.now() - sliceStart >= 12) {
-        await globalThis.scheduler.yield()
+      if (performance.now() - sliceStart >= 8) {
+        // A boosted scheduler.yield continuation can outrun timers for every mip chain.
+        await new Promise((resolve) => setTimeout(resolve, 0))
         sliceStart = performance.now()
       }
     }
@@ -373,6 +378,17 @@ export async function createModelView(device, context, url, shaderURL, suppliedD
       record[47] = rasterLights === null ? 0 : 1
       device.queue.writeBuffer(instanceBuffer, rasterGlobals * 192, record)
     }
+    // Light and toon records follow the BVH. Changing the light count moves
+    // the toon tail, but leaves every byte up to the first light unchanged.
+    function writeLighting(records) {
+      const offset = cachedBytes.byteLength + 192 + cachedShadows.byteLength
+      const toonOffset = offset + records.byteLength
+      if (toonOffset + toonRecords.byteLength > instanceBuffer.size)
+        throw Error('Scene shadow resources exceed device storage buffer limit')
+      if (records.byteLength) device.queue.writeBuffer(instanceBuffer, offset, records)
+      if (toonRecords.byteLength) device.queue.writeBuffer(instanceBuffer, toonOffset, toonRecords)
+      encodedLights = records
+    }
     function uploadInstances(bytes, draws, shadowRecords = new Float32Array(0)) {
       cachedBytes = bytes
       cachedShadows = shadowRecords
@@ -382,16 +398,16 @@ export async function createModelView(device, context, url, shaderURL, suppliedD
           ? 1
           : 0
       rasterGlobals = bytes.byteLength / 192
-      const size = Math.max(
-        192,
-        bytes.byteLength + 192 + shadowRecords.byteLength + encodedLights.byteLength + toonRecords.byteLength,
-      )
-      if (size > device.limits.maxStorageBufferBindingSize)
+      const fixedSize = bytes.byteLength + 192 + shadowRecords.byteLength + toonRecords.byteLength
+      const limit = Math.min(device.limits.maxStorageBufferBindingSize, device.limits.maxBufferSize)
+      if (fixedSize + encodedLights.byteLength > limit)
         throw Error('Scene shadow resources exceed device storage buffer limit')
-      if (instanceBuffer.size < size) {
+      // Reserve the light tail once. Do not upload a zero-filled copy of the BVH.
+      const capacity = Math.min(limit, fixedSize + maxSceneLights * 192)
+      if (instanceBuffer.size < capacity) {
         instanceBuffer.destroy()
-        instanceBuffer = makeBuffer(
-          new Uint8Array(size),
+        instanceBuffer = allocateBuffer(
+          capacity,
           GPUBufferUsage.STORAGE,
           'Nova instances and raster settings',
         )
@@ -400,14 +416,7 @@ export async function createModelView(device, context, url, shaderURL, suppliedD
       if (bytes.byteLength) device.queue.writeBuffer(instanceBuffer, 0, bytes)
       if (shadowRecords.byteLength)
         device.queue.writeBuffer(instanceBuffer, bytes.byteLength + 192, shadowRecords)
-      if (encodedLights.byteLength)
-        device.queue.writeBuffer(
-          instanceBuffer,
-          bytes.byteLength + 192 + shadowRecords.byteLength,
-          encodedLights,
-        )
-      if (toonRecords.byteLength)
-        device.queue.writeBuffer(instanceBuffer, size - toonRecords.byteLength, toonRecords)
+      writeLighting(encodedLights)
       sceneDraws = draws
       writeGlobals()
     }
@@ -912,9 +921,8 @@ export async function createModelView(device, context, url, shaderURL, suppliedD
         gridBackground = background
         if (rasterLights !== lights) {
           probes?.invalidate()
+          writeLighting(lightRecords(lights))
           rasterLights = lights
-          encodedLights = lightRecords(lights)
-          uploadInstances(cachedBytes, sceneDraws, cachedShadows)
         }
         rasterFog = copyFog(fog)
         rasterShadows = copyShadows(shadows)

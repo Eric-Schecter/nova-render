@@ -3,7 +3,7 @@
 Install the precompiled release archive, then copy its runtime assets:
 
 ```sh
-npm install https://github.com/Eric-Schecter/nova-render/releases/download/v0.10.56/nova-render-web-0.10.56.tgz
+npm install https://github.com/Eric-Schecter/nova-render/releases/download/v0.10.57/nova-render-web-0.10.57.tgz
 npx nova-web-assets --out public/nova
 ```
 

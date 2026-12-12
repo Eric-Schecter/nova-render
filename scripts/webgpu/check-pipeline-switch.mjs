@@ -107,6 +107,35 @@ try {
     if (builds - before !== 12) throw Error('Expected one build for each SMAA and model pass')
     const warmed = builds
     if (await preview.drawFrame() !== 'rendered') throw Error('Missing forward preview')
+    await preview.setMaterial(0, { ...preview.getMaterials('red')[0], lighting: 'ToonSurface' }, 'red')
+    // Light count changes move the toon records. Neither the instance
+    // prefix nor its BVH may be reallocated or uploaded a second time.
+    const write = GPUQueue.prototype.writeBuffer
+    const updates = []
+    GPUQueue.prototype.writeBuffer = function (buffer, offset, data, ...rest) {
+      if (buffer.label === 'Nova instances and raster settings')
+        updates.push({ buffer, offset, bytes: data.byteLength, data })
+      return write.call(this, buffer, offset, data, ...rest)
+    }
+    try {
+      let storage
+      for (const count of [1, 16, 0]) {
+        updates.length = 0
+        preview.setLights(Array.from({ length: count }, (_, i) => ({ id: String(i) })))
+        if (await preview.drawFrame() !== 'rendered') throw Error('Light update failed')
+        const globals = updates.find((u) => u.offset === 384)
+        if (!globals || globals.data[45] !== count) throw Error('Incorrect active light count')
+        storage ??= globals.buffer
+        const lightStart = globals.data[46] * 192
+        if (lightStart <= 576 || updates.some((u) =>
+          u.buffer !== storage || (u.offset < lightStart && u.offset !== 384)))
+          throw Error('Light-only edit rewrote scene geometry')
+        if (!updates.some((u) => u.offset === lightStart + count * 192 && u.bytes === 192 && u.data[43] === 2))
+          throw Error('Missing toon record after lights')
+      }
+    } finally {
+      GPUQueue.prototype.writeBuffer = write
+    }
     preview.setViewportGrid({ enabled: true })
     await preview.setMaterial(0, {
       ...preview.getMaterials('red')[0], alphaMode: 'BLEND', baseColor: [1, 0, 0, 0.75],

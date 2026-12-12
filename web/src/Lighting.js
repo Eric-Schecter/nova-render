@@ -23,9 +23,11 @@ export function copyDirectionalLight(light) {
   return { direction: [...light.direction], color: [...light.color], intensity: light.intensity }
 }
 
+export const maxSceneLights = 16
+
 // Scene lights use world space. Spot direction points outward; cone angles are radian half angles.
 export function copySceneLights(input) {
-  if (!Array.isArray(input) || input.length > 16) throw Error('Lights: maximum 16 entries')
+  if (!Array.isArray(input) || input.length > maxSceneLights) throw Error(`Lights: maximum ${maxSceneLights} entries`)
   const ids = new Set()
   const vec = (v, name) => {
     if (!Array.isArray(v) || v.length !== 3 || !v.every(Number.isFinite))

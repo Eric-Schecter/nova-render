@@ -9,6 +9,14 @@ export const halfGBufferBindings = [...gBufferBindings, 32]
 const rasterPipelines = new WeakMap()
 const rasterSources = new WeakMap()
 
+// Snapshot only builds already submitted on this device. No network requests
+// or future warm-ups can extend the lifetime of a finished import.
+export function afterRasterBuilds(device, callback) {
+  const entries = rasterPipelines.get(device)
+  if (!entries?.size) return callback()
+  void Promise.allSettled(Array.from(entries.values(), (entry) => entry.pending)).then(callback)
+}
+
 // These layouts depend on the texture binding count, never on the bound
 // textures, mesh buffers or viewport size. The same descriptors serve both
 // explicit warm-up and the normal on-demand draw.

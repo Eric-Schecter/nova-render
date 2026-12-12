@@ -89,3 +89,18 @@ test('row copies preserve gutters, metallic channels and packed overrides', () =
   packMaterials(model)
   assert.deepEqual(sample(2, 5, 5), [14, 14, 15, 13])
 })
+
+test('flat and mixed mip blocks preserve RGBA bytes on offset views', () => {
+  const a = [19, 37, 243, 30], b = [246, 11, 27, 219], c = [19, 37, 243, 92]
+  for (const offset of [0, 1, 4]) {
+    const pixels = new Uint8Array(69).subarray(offset, offset + 64)
+    pixels.set([a, a, a, a, a, a, a, b, a, a, b, b, a, c, b, b].flat())
+    for (const slot of [0, 1, 4]) {
+      const [, half, last] = materialMipmaps({ width: 4, height: 4, pixels }, slot)
+      const mixed = slot === 1 ? [76, 31, 189, 77] : [133, 32, 214, 77]
+      // 0.10.56 rounds the alpha-only block to 45 after normalization.
+      assert.deepEqual([...half.pixels], [...a, ...mixed, 19, 37, 243, 45, ...b])
+      assert.deepEqual([...last.pixels], slot === 1 ? [90, 29, 176, 93] : [147, 31, 206, 93])
+    }
+  }
+})

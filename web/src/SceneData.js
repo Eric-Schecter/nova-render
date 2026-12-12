@@ -124,9 +124,9 @@ export class SceneData {
   key = ''
   shadowKey = ''
   model = null
-  async update(assets, input) {
+  async update(assets, input, releaseLoader) {
     const next = this.fork()
-    const result = await next.build(assets, input)
+    const result = await next.build(assets, input, releaseLoader)
     Object.assign(this, next)
     return result
   }
@@ -184,7 +184,7 @@ export class SceneData {
     // Non-casting procedural poses leave instance transforms and shadow BVHs intact.
     return old.shadowNodes || this.players.size ? this.shadowInstances() : null
   }
-  async build(assets, input) {
+  async build(assets, input, releaseLoader = (loader) => loader.dispose()) {
     if (!Array.isArray(assets) || !Array.isArray(input))
       throw Error('Scene assets and instances must be arrays')
     input = input.map(
@@ -329,8 +329,9 @@ export class SceneData {
           })
         }
       } finally {
-        loader.dispose()
+        releaseLoader(loader)
       }
+      const sliceStart = performance.now()
       const packed = emptyModelData()
       packed.materials = []
       packed.hasTransmission = [...next.values()].some((m) => m.data.hasTransmission)
@@ -367,6 +368,9 @@ export class SceneData {
         offset += m.data.vertices.length
       }
       packMaterials(packed)
+      // Let input and timers run between vertex/atlas packing and BVH assembly.
+      if (performance.now() - sliceStart >= 8)
+        await new Promise((resolve) => setTimeout(resolve, 0))
       this.model = packed
       this.meshes = next
       this.key = key

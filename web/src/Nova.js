@@ -30,7 +30,7 @@ import { defaultEnvironment, copyEnvironment, loadEnvironmentFile } from './Envi
 import { attachParameterPanel } from './ParameterPanel.js'
 import { defaultDirectionalLight, copyDirectionalLight, copySceneLights } from './Lighting.js'
 import { attachOrbitControls } from './OrbitControls.js'
-import { createModelPipelines } from './ModelPipelines.js'
+import { afterRasterBuilds, createModelPipelines } from './ModelPipelines.js'
 import { createModelView } from './ModelView.js'
 import { SceneData } from './SceneData.js'
 import { validateCamera, emptyModelData } from './ModelData.js'
@@ -615,7 +615,11 @@ class Renderer {
       if (this.#aoSettings.enabled)
         throw Error('Disable ambient occlusion before setting scene instances')
       const nextScene = this.#sceneData.fork()
-      const data = await nextScene.update(assets, instances)
+      // On Chrome, tearing down the image-decoding worker can block the
+      // main thread on outstanding GPU compilation. Defer only cleanup.
+      const data = await nextScene.update(assets, instances, (loader) =>
+        afterRasterBuilds(this.#device, () => loader.dispose()),
+      )
       if (nextScene.players.size && this.#renderMode !== 'raster')
         throw Error('Animated scenes require Raster mode')
       this.#validateMaterials(data.model)

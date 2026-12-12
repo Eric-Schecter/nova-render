@@ -15,10 +15,23 @@ for (let bin = 0, code = 0; bin < codes.length; bin++) {
 }
 
 function downsamplePairs(src, dst, width, color) {
+  // Atlases often contain solid default channels. Copy uniform 2x2
+  // blocks as one RGBA word without changing the filtering of mixed blocks.
+  const aligned = src.byteOffset % 4 === 0
+  const input = aligned ? new Uint32Array(src.buffer, src.byteOffset, src.length / 4) : null
+  const output = new Uint32Array(dst.buffer)
   const row = width * 4
   for (let to = 0, i = 0; to < dst.length; i += row) {
     const end = i + row
     for (; i < end; i += 8) {
+      if (input) {
+        const p = i / 4, pixel = input[p]
+        if (pixel === input[p + 1] && pixel === input[p + width] && pixel === input[p + width + 1]) {
+          output[to / 4] = pixel
+          to += 4
+          continue
+        }
+      }
       for (let c = 0; c < 4; c++) {
         const p = i + c, q = p + row
         const a = src[p], b = src[p + 4], d = src[q], e = src[q + 4]
