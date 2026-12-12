@@ -34,7 +34,7 @@ export function createModelPipelines(device, textureCount, shaderURL, hasSheen) 
         fetch(path)
           .then((response) => {
             if (!response.ok) throw Error('Missing raster shader ' + name)
-            return response.json().then(({ vert, frag }) => ({ vert, frag }))
+            return response.json().then(({ vert, frag, directionalFrag }) => ({ vert, frag, directionalFrag }))
           })
           .catch((error) => {
             sources.delete(path)
@@ -222,18 +222,32 @@ export function createModelPipelines(device, textureCount, shaderURL, hasSheen) 
     return pending
   }
 
-  async function rasterPass(key) {
-    const variant = (name) => hasSheen ? name : name + '-no-sheen'
+  // A disabled local light contributes no records. Keep the two cache
+  // slots distinct so an in-flight grid warm-up cannot overwrite a live pass.
+  function rasterKey(key, lights) {
+    const local = lights?.some((light) => light.enabled && light.type !== 'directional')
+    return hasSheen || local || key === 'gbuffer' ? key : key + 'Directional'
+  }
+
+  async function rasterPass(key, lights) {
+    const slot = rasterKey(key, lights)
+    const variant = async (name) => {
+      const shader = await aaShader(hasSheen ? name : name + '-no-sheen', true)
+      // Existing shader bundles have only the all-light fragment program.
+      return slot !== key && shader.directionalFrag
+        ? { vert: shader.vert, frag: shader.directionalFrag }
+        : shader
+    }
     switch (key) {
       case 'model1':
-        return sharedPipeline(key, await aaShader(variant('model-aa'), true), false, 1, false, true)
+        return sharedPipeline(slot, await variant('model-aa'), false, 1, false, true)
       case 'gbuffer':
         return sharedPipeline(key, await aaShader('model-gbuffer', true), false, 1, false, true, true)
       case 'rasterDeferred':
-        return sharedPipeline(key, await aaShader(variant('model-deferred-raster'), true),
+        return sharedPipeline(slot, await variant('model-deferred-raster'),
           false, 1, false, true, false, true)
       case 'oit':
-        return sharedPipeline(key, await aaShader(variant('model-oit'), true),
+        return sharedPipeline(slot, await variant('model-oit'),
           false, 1, false, true, false, false, true)
       default:
         throw Error('Unknown model raster pass: ' + key)
@@ -241,6 +255,6 @@ export function createModelPipelines(device, textureCount, shaderURL, hasSheen) 
   }
   return {
     layout, gBufferLayout, opaqueColorLayout, halfGBufferLayout, probeLayout,
-    pipelineFor, sharedPipeline, aaShader, rasterPass,
+    pipelineFor, sharedPipeline, aaShader, rasterPass, rasterKey,
   }
 }

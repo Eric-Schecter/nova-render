@@ -149,9 +149,19 @@ console.log('AA HLSL and SMAA reference tables generated')
 const rasterBundle = process.env.NOVA_WEB_RASTER_BUNDLE
 async function writeRasterPass(name, source, options) {
   const output = 'docs/public/generated/' + name + '.json'
-  const data = rasterBundle
+  let data = rasterBundle
     ? await readFile(rasterBundle + '/' + name + '.json', 'utf8')
     : JSON.stringify(await compile(source, options))
+  // Ship both fragment programs in the same preloaded asset. Only the one
+  // selected by the current lights is submitted to WebGPU for compilation.
+  if (['model-aa-no-sheen', 'model-deferred-raster-no-sheen', 'model-oit-no-sheen'].includes(name)) {
+    const shader = JSON.parse(data)
+    if (!shader.directionalFrag) {
+      const directional = await compile('#define NOVA_DIRECTIONAL_ONLY 1\n' + source, options)
+      shader.directionalFrag = directional.frag
+      data = JSON.stringify(shader)
+    }
+  }
   await writeFile(output, data)
 }
 

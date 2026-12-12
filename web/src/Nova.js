@@ -307,13 +307,14 @@ class Renderer {
     const { rasterPass } = createModelPipelines(
       this.#device, materialTextureKeys.length, this.#shaderDirectory.replace(/\/?$/, '/') + 'model.json', sheen,
     )
+    const lights = this.#lights
     // Prioritize the preview over the independent deferred and transparency passes.
-    await Promise.all([view.prepareSMAA(transparency), forward && rasterPass('model1')])
+    await Promise.all([view.prepareSMAA(transparency), forward && rasterPass('model1', lights)])
     this.#check()
     await Promise.all([
       deferred && rasterPass('gbuffer'),
-      deferred && rasterPass('rasterDeferred'),
-      transparency && rasterPass('oit'),
+      deferred && rasterPass('rasterDeferred', lights),
+      transparency && rasterPass('oit', lights),
     ])
   }
   async #ensureAAView() {
@@ -495,7 +496,7 @@ class Renderer {
     if (next.enabled && (!canUseDeferred(this.#device.limits) || this.#aaSettings.method === 'msaa' || this.#aaSettings.split))
       throw Error('Viewport grid requires deferred support and does not support MSAA or AA split')
     if (next.enabled && !this.#viewportGrid.enabled && this.#renderMode === 'raster')
-      this.#model?.prepareGrid()
+      this.#model?.prepareGrid(this.#lights)
     this.#viewportGrid = { ...next, minorColor: [...next.minorColor], majorColor: [...next.majorColor] }
     this.#resetAA()
   }

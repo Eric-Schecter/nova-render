@@ -1355,7 +1355,11 @@ float3 surfaceRadiance(SurfaceData s, float3 raySpecular, float reflectionMix, f
         [loop] for (uint i = 0; i < count; ++i)
         {
             InstanceData source      = loadInstance(offset + i);
+#if defined(NOVA_DIRECTIONAL_ONLY)
+            const uint type = 0;
+#else
             uint         type        = uint(source.emissive.w);
+#endif
             if (type == 3)
             {
                 // Reconstruct area visibility for the integrated lobes. Keep the
@@ -1550,6 +1554,7 @@ float3 glassRadiance(SurfaceData s, float2 pixel)
         ? environmentTexture.SampleLevel(textureSampler, environmentDirection(reflectedDirection),
                                         s.roughness * environmentParams.w).rgb * environmentParams.z
         : studio(reflectedDirection, s.roughness);
+#if !defined(NOVA_DIRECTIONAL_ONLY)
     // The environment contains only distant lighting. Local softboxes must also
     // contribute to the reflection of a transmitting surface.
     if (emissiveFactor.w > .5 && irradiance[3].w > .5)
@@ -1567,6 +1572,7 @@ float3 glassRadiance(SurfaceData s, float2 pixel)
                                                planeDistance, light.uv.z > .5);
         }
     }
+#endif
     float f = (s.dielectric.y - 1) / (s.dielectric.y + 1);
     float3 reflectance = s.dielectric.y <= 1.00001 ? 0 : fresnel(saturate(dot(s.normal, view)), (f * f).xxx, 1);
     reflectance = blendThinFilm(reflectance, saturate(dot(s.normal, view)), (f * f).xxx, s.film.xyz);

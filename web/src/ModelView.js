@@ -165,7 +165,7 @@ export async function createModelView(device, context, url, shaderURL, suppliedD
     let shadowClassify, shadowTrace, shadowWork
     const {
       layout, gBufferLayout, opaqueColorLayout, halfGBufferLayout, probeLayout,
-      pipelineFor, sharedPipeline, aaShader, rasterPass,
+      pipelineFor, sharedPipeline, aaShader, rasterPass, rasterKey,
     } = createModelPipelines(device, textures.length, shaderURL, hasSheen)
     const sampler = device.createSampler({
       minFilter: 'linear',
@@ -206,9 +206,11 @@ export async function createModelView(device, context, url, shaderURL, suppliedD
       probeLightingKey,
       probeEnabled
     let bindGroup = group(cube, backgroundCube)
-    async function prepareRasterPass(key) {
-      if (aaPipelines[key] || disposed) return
-      aaPipelines[key] = await rasterPass(key)
+    const rasterPipeline = (key) => aaPipelines[rasterKey(key, rasterLights)]
+    async function prepareRasterPass(key, lights = rasterLights) {
+      const slot = rasterKey(key, lights)
+      if (aaPipelines[slot] || disposed) return
+      aaPipelines[slot] = await rasterPass(key, lights)
     }
     let pipeline
     let rasterLights = null,
@@ -458,9 +460,9 @@ export async function createModelView(device, context, url, shaderURL, suppliedD
       data,
       // Overlap compilation with scene preparation when a grid is enabled.
       // Failed speculative builds are retried by the actual draw.
-      prepareGrid() {
+      prepareGrid(lights) {
         if (data.vertices.length) prepareRasterPass('gbuffer').catch(() => {})
-        prepareRasterPass('rasterDeferred').catch(() => {})
+        prepareRasterPass('rasterDeferred', lights).catch(() => {})
       },
       useDeferredMaterialLayers: !!hasSheen,
       setHybrid(settings) {
@@ -496,7 +498,7 @@ export async function createModelView(device, context, url, shaderURL, suppliedD
         const needsSky = environment && settings.showBackground
         const pending = new Map()
         const requireRaster = (key) => {
-          if (!aaPipelines[key] && !pending.has(key)) pending.set(key, prepareRasterPass(key))
+          if (!rasterPipeline(key) && !pending.has(key)) pending.set(key, prepareRasterPass(key))
         }
         const require = (key, shader, ...options) => {
           if (!aaPipelines[key] && !pending.has(key))
@@ -752,7 +754,7 @@ export async function createModelView(device, context, url, shaderURL, suppliedD
                         : probeDeferred
                       : half
                         ? aaPipelines.deferredHalf
-                        : hybrid ? aaPipelines.deferred : aaPipelines.rasterDeferred,
+                        : hybrid ? aaPipelines.deferred : rasterPipeline('rasterDeferred'),
           )
           pass.draw(3)
           return
@@ -775,12 +777,12 @@ export async function createModelView(device, context, url, shaderURL, suppliedD
         if (data.vertices.length) {
           pass.setPipeline(
             oit
-              ? aaPipelines.oit
+              ? rasterPipeline('oit')
               : gbuffer
                 ? aaPipelines.gbuffer
                 : motion
                   ? aaPipelines.motion
-                  : aaPipelines['model' + count],
+                  : count === 1 ? rasterPipeline('model1') : aaPipelines.model4,
           )
           if (sceneDraws !== null) {
             for (const draw of sceneDraws) {

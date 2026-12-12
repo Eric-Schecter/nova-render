@@ -31,13 +31,20 @@ try {
     const { createRenderer } = await import(source)
     const r = await createRenderer({ canvas: document.querySelector('canvas') })
     r.setContinuousRendering(false)
+    const built = new WeakMap()
     let builds = 0
     const entries = []
     const original = GPUDevice.prototype.createRenderPipelineAsync
     GPUDevice.prototype.createRenderPipelineAsync = function (...args) {
       builds++
       entries.push(args[0].fragment?.entryPoint)
-      return original.apply(this, args)
+      const pass = { entry: args[0].fragment?.entryPoint, index: builds }
+      return original.apply(this, args).then((pipeline) => {
+        // SMAA fullscreen passes also use PSMain, but do not write depth.
+        if (pass.entry !== 'PSMain' || args[0].depthStencil?.depthWriteEnabled)
+          built.set(pipeline, pass)
+        return pipeline
+      })
     }
     r.setAntiAliasing({ method: 'smaa' })
     await r.setScene([{ id: 'red', url: '/red.glb' }], [{ id: 'box', assetId: 'red' }])
@@ -145,6 +152,42 @@ try {
     for (const [index, file] of sources.entries())
       if (requestsFor(file) !== previousRequests[index] + 1)
         throw Error('Expected one shared request for ' + file)
+    // Check the pipeline bound by the draw, not just the number of builds.
+    // Returning to directional lighting must reuse the prewarmed passes.
+    const bindPipeline = GPURenderPassEncoder.prototype.setPipeline
+    const selected = new Map()
+    GPURenderPassEncoder.prototype.setPipeline = function (pipeline) {
+      const pass = built.get(pipeline)
+      if (pass) selected.set(pass.entry, pass.index)
+      return bindPipeline.call(this, pipeline)
+    }
+    const checkLights = async (type, expected) => {
+      const local = type !== 'directional' && type !== 'disabled'
+      preview.setLights([
+        { id: 'sun' },
+        {
+          id: 'lamp', type: type === 'disabled' ? 'point' : type,
+          position: [0, 2, 2], direction: [0, -1, -1], enabled: type !== 'disabled',
+        },
+      ])
+      selected.clear()
+      if (await preview.drawFrame() !== 'rendered') throw Error('Missing frame for ' + type)
+      for (const entry of expected) {
+        if (!selected.has(entry) || (selected.get(entry) > warmed) !== local)
+          throw Error('Wrong ' + entry + ' variant for ' + type)
+      }
+    }
+    try {
+      for (const type of ['point', 'spot', 'rectangle', 'directional', 'disabled'])
+        await checkLights(type, ['DeferredPSMain', 'OITPSMain'])
+      if (builds !== warmed + 2) throw Error('Unexpected deferred or OIT variant rebuild')
+      preview.setViewportGrid({ enabled: false })
+      await preview.setMaterial(0, { ...preview.getMaterials('red')[0], alphaMode: 'OPAQUE' }, 'red')
+      for (const type of ['point', 'disabled', 'rectangle']) await checkLights(type, ['PSMain'])
+      if (builds !== warmed + 3) throw Error('Unexpected forward variant rebuild')
+    } finally {
+      GPURenderPassEncoder.prototype.setPipeline = bindPipeline
+    }
     // A failed optional variant must be evicted, without evicting unrelated programs.
     let rejectOnce = true
     const build = GPUDevice.prototype.createRenderPipelineAsync
@@ -159,7 +202,7 @@ try {
     const rejected = await preview.prepareRasterPipelines(sheen).then(() => false, () => true)
     if (!rejected || rejectOnce) throw Error('Sheen must select a distinct deferred pipeline')
     await preview.prepareRasterPipelines(sheen)
-    if (builds !== warmed + 1) throw Error('Pipeline retry rebuilt unrelated passes')
+    if (builds !== warmed + 4) throw Error('Pipeline retry rebuilt unrelated passes')
     preview.dispose()
     GPUDevice.prototype.createRenderPipelineAsync = original
     return rows
