@@ -49,6 +49,25 @@ test('median picking hierarchy has the same bounds after a full refit', () => {
     vertices.set([Math.sin(i), Math.cos(i), i / 100], i)
   const mesh = new PickMesh({ vertices })
   assert.deepEqual(mesh.nodes, mesh.refit({ vertices }).nodes)
+  const { bounds, triangles } = mesh.toBuffers()
+  const restored = PickMesh.fromBuffers({ vertices }, bounds, triangles)
+  assert.deepEqual(restored.nodes, mesh.nodes)
+  assert.deepEqual(restored.shadowRecords(), mesh.shadowRecords())
+  assert.deepEqual(restored.refit({ vertices }).nodes, mesh.nodes)
+})
+
+test('solid atlas tiles include padding and respect packed extension channels', () => {
+  const pixel = (rgba) => ({ width: 1, height: 1, pixels: Uint8Array.from(rgba) })
+  const m = { ...surface(32, 9), metallicRoughnessTexture: pixel([8, 7, 6, 5]) }
+  const n = { ...m, thicknessTexture: pixel([2, 3, 4, 5]), transmissionTexture: pixel([1, 2, 3, 4]) }
+  const image = packMaterials({ materials: [m, n] }).images[2]
+  for (const y of [0, 18, 35]) {
+    for (const x of [0, 18, 35]) {
+      const start = (y * image.width + x) * 4
+      assert.deepEqual([...image.pixels.subarray(start, start + 4)], [255, 7, 6, 255])
+      assert.deepEqual([...image.pixels.subarray(start + 144, start + 148)], [3, 7, 6, 1])
+    }
+  }
 })
 
 test('row copies preserve gutters, metallic channels and packed overrides', () => {

@@ -8,7 +8,8 @@ import { copyFog, copyShadows } from './Atmosphere.js'
 import { materialMipmaps, encodeMaterialMips } from './TextureFiltering.js'
 import { createAnimationPlayer, poseAnimationGeometry } from './AnimationData.js'
 import { createPathView } from './PathView.js'
-import { loadGLB, sceneUniforms } from './ModelData.js'
+import { loadSingleModel } from './GeometryLoader.js'
+import { sceneUniforms } from './ModelData.js'
 import { fallbackEnvironment } from './EnvironmentData.js'
 
 const modelTextureBinding = (i) => (i < 5 ? i + 2 : i + 23)
@@ -43,7 +44,7 @@ function cubeTexture(device, data) {
 const rasterPipelines = new WeakMap()
 
 export async function createModelView(device, context, url, shaderURL, suppliedData, loadOptions) {
-  const data = suppliedData || (await loadGLB(url, loadOptions)),
+  const data = suppliedData || (await loadSingleModel(url, loadOptions)),
     resources = []
   const hasSheen = data.materials?.some((material) => material.sheenColorFactor?.some((value) => value > 0))
   // Keep the inactive sheen lobe out of all lighting shaders, including the ray-hit paths.
@@ -116,6 +117,8 @@ export async function createModelView(device, context, url, shaderURL, suppliedD
       ),
       textures = []
     let mipEncoder
+    // Leave room for input between large atlas uploads during scene creation.
+    let sliceStart = performance.now()
     for (const [slot, image] of data.images.entries()) {
       const gpuMips = image.pixels && image.width * image.height >= 2048 * 2048
       const levels = gpuMips ? [image] : materialMipmaps(image, slot)
@@ -140,6 +143,10 @@ export async function createModelView(device, context, url, shaderURL, suppliedD
       if (gpuMips) {
         mipEncoder ??= device.createCommandEncoder()
         encodeMaterialMips(device, mipEncoder, texture)
+      }
+      if (globalThis.scheduler?.yield && performance.now() - sliceStart >= 12) {
+        await globalThis.scheduler.yield()
+        sliceStart = performance.now()
       }
     }
     if (mipEncoder) device.queue.submit([mipEncoder.finish()])

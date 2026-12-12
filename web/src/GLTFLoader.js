@@ -116,11 +116,19 @@ async function convertSpecularGlossiness(json, loadImage, decodedImages) {
     material.pbrMetallicRoughness = { baseColorTexture: addMap(base), metallicRoughnessTexture: addMap(mr) }
   }
 }
-export async function loadGLB(url, { pack = true, materialVariant } = {}) {
+export async function fetchGLB(url) {
   const response = await fetch(url)
   if (!response.ok) throw Error('Load GLB: HTTP ' + response.status)
-  const bytes = await response.arrayBuffer(),
-    dv = new DataView(bytes)
+  return response
+}
+
+export async function loadGLB(url, options) {
+  const response = await fetchGLB(url)
+  return parseGLB(await response.arrayBuffer(), options)
+}
+
+export async function parseGLB(bytes, { pack = true, materialVariant } = {}) {
+  const dv = new DataView(bytes)
   if (
     bytes.byteLength < 20 ||
     dv.getUint32(0, true) !== 0x46546c67 ||

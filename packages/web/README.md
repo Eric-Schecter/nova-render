@@ -3,7 +3,7 @@
 Install the precompiled release archive, then copy its runtime assets:
 
 ```sh
-npm install https://github.com/Eric-Schecter/nova-render/releases/download/v0.8.0/nova-render-web-0.8.0.tgz
+npm install https://github.com/Eric-Schecter/nova-render/releases/download/v0.10.55/nova-render-web-0.10.55.tgz
 npx nova-web-assets --out public/nova
 ```
 
@@ -23,6 +23,12 @@ All renderer factories use the same public API as the examples. Assets include W
 and SMAA tables; no DXC, SPIRV-Cross, shader server or runtime npm dependencies are needed.
 This package uses JavaScript and WebGPU, without WASM. Use HTTPS or localhost and a
 WebGPU-capable browser/device. Models and HDR environment assets are application-owned.
+
+The full Web SDK prepares large GLBs in a module worker. `setScene` also builds
+picking and shadow data there. Keep `GeometryWorker.js` with the other source
+modules when serving them directly, or let your bundler emit its worker chunk.
+Small GLBs and browsers that block workers use the main thread. The memory-only
+core package omits the file importer and its worker.
 
 Only precompiled shader loading works without a shader server: passing HLSL-only to
 `setShader()` still requires a separately configured compilation service. Production

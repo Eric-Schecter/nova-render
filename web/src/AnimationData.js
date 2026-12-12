@@ -197,7 +197,7 @@ export function createAnimationPlayer(data) {
   }
   const nodeOffset = paletteCount
   paletteCount += a?.nodes.length || 0
-  if (a) {
+  if (a && !data.skinInputs) {
     const morphOffsets = a.nodes.map((n) => {
       const offset = paletteCount
       paletteCount += Math.ceil(n.morphWeights.length / 16)
@@ -223,12 +223,12 @@ export function createAnimationPlayer(data) {
       }
     })
     data.skinInputs = new Uint8Array(bytes)
-    data.jointMatrices = new Float32Array(paletteCount * 16)
   }
+  // A worker can supply immutable skin inputs. Each player still owns its palette.
+  if (a) data.jointMatrices = evaluateAnimation(data, state)
   function apply() {
     if (a) data.jointMatrices.set(evaluateAnimation(data, state))
   }
-  apply()
   return {
     get clips() {
       return a?.clips.map((c) => ({ ...c })) || []

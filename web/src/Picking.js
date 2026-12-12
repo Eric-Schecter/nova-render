@@ -62,7 +62,48 @@ function splitMedian(ids, keys, first, count) {
   for (let i = low; i < high; i++) ids[i] = sorted[i - low]
 }
 
+// Static meshes amortize SAH construction over picking, AO and shadow queries.
+export function pickStrategy(data, strategy) {
+  return strategy ?? (!data.animation && data.vertices.length / modelTriangleFloats >= 32_768 ? 'sah' : 'median')
+}
+
 export class PickMesh {
+  static fromBuffers(data, bounds, triangles) {
+    const mesh = Object.create(PickMesh.prototype)
+    mesh.data = data
+    mesh.triangles = triangles
+    mesh.nodes = []
+    for (let i = 0; i < bounds.length; i += 10) {
+      const node = {
+        minimum: [bounds[i], bounds[i + 1], bounds[i + 2]],
+        maximum: [bounds[i + 3], bounds[i + 4], bounds[i + 5]],
+        first: bounds[i + 6],
+        count: bounds[i + 7],
+      }
+      if (!node.count) {
+        node.left = bounds[i + 8]
+        node.right = bounds[i + 9]
+      }
+      mesh.nodes.push(node)
+    }
+    return mesh
+  }
+  toBuffers() {
+    // Bounds come from float vertices and the loader limits the mesh to
+    // 10 million corners, so both bounds and node indices fit exactly.
+    const bounds = new Float32Array(this.nodes.length * 10)
+    this.nodes.forEach((node, i) => {
+      const offset = i * 10
+      bounds.set(node.minimum, offset)
+      bounds.set(node.maximum, offset + 3)
+      bounds[offset + 6] = node.first
+      bounds[offset + 7] = node.count
+      bounds[offset + 8] = node.left ?? 0
+      bounds[offset + 9] = node.right ?? 0
+    })
+    return { bounds, triangles: Uint32Array.from(this.triangles) }
+  }
+
   constructor(data, strategy = 'median') {
     if (!data || data.vertices.length % modelTriangleFloats) throw Error('Invalid picking geometry')
     this.data = data

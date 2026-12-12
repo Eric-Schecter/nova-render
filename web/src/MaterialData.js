@@ -388,6 +388,19 @@ export function packMaterials(data) {
       for (let k = 0; k < mapCount; k++) {
         const src = m[materialTextureKeys[k]] || defaults[k],
           dst = data.images[k].pixels
+        // Solid maps cover whole tiles when another channel sets the resolution.
+        // Fill the padded tile directly, including white thickness/transmission.
+        if (size >= 32 && src.width === 1 && src.height === 1 && canCopyTile(m, k)) {
+          const pixel = new Uint8Array(src.pixels)
+          if (k === 2) pixel[0] = pixel[3] = 255
+          const value = new Uint32Array(pixel.buffer)[0]
+          const words = new Uint32Array(dst.buffer)
+          for (let row = 0; row < extent; row++) {
+            const start = (y + row) * width + x
+            words.fill(value, start, start + extent)
+          }
+          continue
+        }
         if (src.width === size && src.height === size && canCopyTile(m, k)) {
           copyTile(dst, width, x, y, src, size, k)
           continue

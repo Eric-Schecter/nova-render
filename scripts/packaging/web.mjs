@@ -22,6 +22,14 @@ if (core) {
   throw Error('File loading requires @nova/render-web. Submit scene geometry from memory instead.')
 }
 `)
+  writeFileSync(join(stage, 'src/GeometryLoader.js'), `import { loadGLB } from './GLTFLoader.js'
+export { loadGLB as loadSingleModel }
+export class GeometryLoader {
+  load = loadGLB
+  dispose() {}
+}
+`)
+  rmSync(join(stage, 'src/GeometryWorker.js'))
 }
 
 cpSync(join(root, 'packages/web/bin'), join(stage, 'bin'), { recursive: true })
