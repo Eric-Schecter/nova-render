@@ -1479,16 +1479,17 @@ float3 surfaceRadiance(SurfaceData s, float3 raySpecular, float reflectionMix, f
     }
     return color;
 }
+float4 shadeUnlit(float3 base, float3 position)
+{
+#if defined(NOVA_WEB_OUTPUT) && !defined(NOVA_RASTER_AA)
+    base = encodeDisplayRGB(base);
+#endif
+    return float4(applyFog(base, position), 1);
+}
 float4 shadeSurface(SurfaceData s)
 {
-    float3 base = s.base;
     if (emissiveFactor.w < .5 || (uint(s.alphaInfo) & 8u) != 0)
-    {
-#if defined(NOVA_WEB_OUTPUT) && !defined(NOVA_RASTER_AA)
-        base = encodeDisplayRGB(base);
-#endif
-        return float4(applyFog(base, s.position), 1);
-    }
+        return shadeUnlit(s.base, s.position);
     return float4(
       applyFog(
         displayRadiance(
@@ -2964,8 +2965,9 @@ float4 shadeDeferred(SkyOut input, bool gridVisible)
     float2 occlusion  = deferredOcclusion(pos.z);
     s.ao              = occlusion.x;
     s.alphaInfo       = pos.z < 0 ? 8 : 0;
+    // Calling shadeSurface here inlines the entire lighting path a second time.
     if (debug == 0 && s.alphaInfo > 0)
-        return shadeSurface(s);
+        return shadeUnlit(s.base, s.position);
     s.emissive        = emission.rgb;
     s.metallic        = emission.w;
     s.specular        = 1;

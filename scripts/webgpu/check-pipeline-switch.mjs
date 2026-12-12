@@ -31,13 +31,17 @@ try {
     const { createRenderer } = await import(source)
     const r = await createRenderer({ canvas: document.querySelector('canvas') })
     r.setContinuousRendering(false)
-    await r.setScene([{ id: 'red', url: '/red.glb' }], [{ id: 'box', assetId: 'red' }])
     let builds = 0
+    const entries = []
     const original = GPUDevice.prototype.createRenderPipelineAsync
     GPUDevice.prototype.createRenderPipelineAsync = function (...args) {
       builds++
+      entries.push(args[0].fragment?.entryPoint)
       return original.apply(this, args)
     }
+    r.setAntiAliasing({ method: 'smaa' })
+    await r.setScene([{ id: 'red', url: '/red.glb' }], [{ id: 'box', assetId: 'red' }])
+    if (builds) throw Error('Scene setup compiled an unused pipeline')
     const rows = []
     const draw = async (name) => {
       const before = builds
@@ -48,10 +52,15 @@ try {
       r.setAntiAliasing({ method })
       await draw(method)
     }
+    if (entries.includes('DeferredPSMain')) throw Error('Forward preview compiled deferred lighting')
+    // Replacing the model view must share in-flight grid pipelines with the preview.
+    r.setViewportGrid({ enabled: true })
+    await r.setScene([{ id: 'other', url: '/red.glb' }], [{ id: 'box', assetId: 'other' }])
+    await draw('grid')
     r.setRasterSettings({ pipeline: 'deferred' })
     await draw('deferred')
-    r.setViewportGrid({ enabled: true })
-    await draw('grid')
+    for (const entry of ['GBufferPSMain', 'DeferredPSMain'])
+      if (entries.filter((name) => name === entry).length !== 1) throw Error('Unexpected builds for ' + entry)
     r.setLighting('pbr')
     r.setShadows({enabled: true, samples: 1, halfResolution: true})
     await draw('raster-half')
@@ -74,6 +83,9 @@ try {
     r.setRasterSettings({ pipeline: 'forward' })
     r.setViewportGrid({ enabled: false })
     await draw('forward-repeat')
+    r.setAntiAliasing({ method: 'off' })
+    await draw('direct')
+    await draw('direct-repeat')
     r.dispose()
     return rows
   }, source)
@@ -81,6 +93,8 @@ try {
   assert.equal(records.find((x) => x[0] === 'raster-half-repeat')[1], 0)
   assert.equal(records.find((x) => x[0] === 'hybrid-effects-repeat')[1], 0)
   assert.equal(records.find((x) => x[0] === 'forward-repeat')[1], 0)
+  assert.equal(records.find((x) => x[0] === 'direct')[1], 1)
+  assert.equal(records.find((x) => x[0] === 'direct-repeat')[1], 0)
   assert.equal(records.filter((x) => x[0] === 'smaa').at(-1)[1], 0)
   console.log(JSON.stringify(records))
 } finally {

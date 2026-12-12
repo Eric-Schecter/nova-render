@@ -457,6 +457,8 @@ class Renderer {
       throw Error('Invalid viewport grid settings')
     if (next.enabled && (!canUseDeferred(this.#device.limits) || this.#aaSettings.method === 'msaa' || this.#aaSettings.split))
       throw Error('Viewport grid requires deferred support and does not support MSAA or AA split')
+    if (next.enabled && !this.#viewportGrid.enabled && this.#renderMode === 'raster')
+      this.#model?.prepareGrid()
     this.#viewportGrid = { ...next, minorColor: [...next.minorColor], majorColor: [...next.majorColor] }
     this.#resetAA()
   }
@@ -1512,7 +1514,7 @@ class Renderer {
             this.#shadowSettings,
           )
         else
-          this.#model.draw(
+          await this.#model.draw(
             this.getViewCamera(),
             this.#clear,
             viewport.width,

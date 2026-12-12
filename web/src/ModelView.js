@@ -38,9 +38,9 @@ function cubeTexture(device, data) {
     throw error
   }
 }
-// The preview and the full scene share a device and explicit bind group
-// layout. Keep just the most recent forward pipeline per device.
-const forwardPipelines = new WeakMap()
+// The preview and the full scene can use different model views. Share only
+// fixed raster passes, with one compatible entry per pass and device.
+const rasterPipelines = new WeakMap()
 
 export async function createModelView(device, context, url, shaderURL, suppliedData, loadOptions) {
   const data = suppliedData || (await loadGLB(url, loadOptions)),
@@ -294,12 +294,9 @@ export async function createModelView(device, context, url, shaderURL, suppliedD
     ) {
       const vertex = device.createShaderModule({ code: shader.vert }),
         fragment = device.createShaderModule({ code: shader.frag })
-      for (const module of [vertex, fragment]) {
-        const info = await module.getCompilationInfo()
-        const errors = info.messages.filter((m) => m.type === 'error')
-        if (errors.length) throw Error(errors.map((e) => e.message).join('\n'))
-      }
       const surfaceLayout = halfCombine ? halfGBufferLayout : gBufferLayout
+      // Submit both modules and the pipeline together. Only a failed build
+      // needs the extra round trip for source diagnostics.
       return device.createRenderPipelineAsync({
         layout: device.createPipelineLayout({
           bindGroupLayouts: probe
@@ -374,16 +371,38 @@ export async function createModelView(device, context, url, shaderURL, suppliedD
                   sky || deferred || hybridShadow ? 'always' : oit ? 'less-equal' : 'less',
               },
             }),
+      }).catch(async (error) => {
+        const diagnostics = await Promise.all([vertex.getCompilationInfo(), fragment.getCompilationInfo()])
+        const errors = diagnostics.flatMap((info) => info.messages.filter((m) => m.type === 'error'))
+        if (errors.length) throw Error(errors.map((e) => e.message).join('\n'), { cause: error })
+        throw error
       })
     }
-    let entry = forwardPipelines.get(device)
-    if (!entry || entry.vert !== shader.vert || entry.frag !== shader.frag ||
-        entry.textureCount !== textures.length) {
-      const compiled = await pipelineFor(shader)
-      entry = { vert: shader.vert, frag: shader.frag, textureCount: textures.length, compiled }
-      forwardPipelines.set(device, entry)
+    function sharedPipeline(key, source, ...options) {
+      let entries = rasterPipelines.get(device)
+      if (!entries) {
+        entries = new Map()
+        rasterPipelines.set(device, entries)
+      }
+      // Only the material texture count varies in these explicit layouts.
+      const entry = entries.get(key)
+      if (entry && entry.textureCount === textures.length &&
+          entry.vert === source.vert && entry.frag === source.frag) return entry.pending
+      const pending = pipelineFor(source, ...options)
+      entries.set(key, { vert: source.vert, frag: source.frag, textureCount: textures.length, pending })
+      pending.catch(() => {
+        if (entries.get(key)?.pending === pending) entries.delete(key)
+      })
+      return pending
     }
-    const pipeline = entry.compiled
+    async function prepareGridPipeline(key) {
+      if (aaPipelines[key]) return
+      const gbuffer = key === 'gbuffer'
+      const source = await aaShader(gbuffer ? 'model-gbuffer' : materialShader('model-deferred-raster'))
+      if (disposed) return
+      aaPipelines[key] = await sharedPipeline(key, source, false, 1, false, true, gbuffer, !gbuffer)
+    }
+    let pipeline
     let rasterLights = null,
       cachedBytes = new Float32Array(0),
       cachedShadows = new Float32Array(0)
@@ -625,6 +644,12 @@ export async function createModelView(device, context, url, shaderURL, suppliedD
     }
     return {
       data,
+      // Overlap compilation with scene preparation when a grid is enabled.
+      // Failed speculative builds are retried by the actual draw.
+      prepareGrid() {
+        if (data.vertices.length) prepareGridPipeline('gbuffer').catch(() => {})
+        prepareGridPipeline('rasterDeferred').catch(() => {})
+      },
       useDeferredMaterialLayers: !!hasSheen,
       setHybrid(settings) {
         if (
@@ -663,7 +688,10 @@ export async function createModelView(device, context, url, shaderURL, suppliedD
             pending.set(
               key,
               aaShader(shader).then(async (source) => {
-                aaPipelines[key] = await pipelineFor(source, ...options)
+                // The next import can return to the single-sample forward preview.
+                aaPipelines[key] = key === 'model1'
+                  ? await sharedPipeline(key, source, ...options)
+                  : await pipelineFor(source, ...options)
               }),
             )
         }
@@ -678,14 +706,12 @@ export async function createModelView(device, context, url, shaderURL, suppliedD
           if (data.vertices.length) require('motion', 'model-motion', false, 1, true, true)
           if (needsSky) require('skyMotion', 'sky-motion', true, 1, true, true)
         }
-        if (programs.has(-4) && data.vertices.length)
-          require('gbuffer', 'model-gbuffer', false, 1, false, true, true)
-        if (programs.has(-5) && !(hybrid?.reflections && hybrid.halfResolutionReflections))
-          require(
-            hybrid ? 'deferred' : 'rasterDeferred',
-            materialShader(hybrid ? 'model-deferred' : 'model-deferred-raster'),
-            false, 1, false, true, false, true,
-          )
+        if (programs.has(-4) && data.vertices.length && !aaPipelines.gbuffer)
+          pending.set('gbuffer', prepareGridPipeline('gbuffer'))
+        if (programs.has(-5) && !hybrid && !aaPipelines.rasterDeferred)
+          pending.set('rasterDeferred', prepareGridPipeline('rasterDeferred'))
+        if (programs.has(-5) && hybrid && !(hybrid.reflections && hybrid.halfResolutionReflections))
+          require('deferred', materialShader('model-deferred'), false, 1, false, true, false, true)
         if (programs.has(-6) && data.vertices.length)
           require('oit', materialShader('model-oit'), false, 1, false, true, false, false, true)
         if (rasterShadow)
@@ -1121,8 +1147,13 @@ export async function createModelView(device, context, url, shaderURL, suppliedD
         outlinedIds = null
         uploadInstances(bytes, draws, shadowRecords)
       },
-      draw(camera, clear, width, height, lighting, light, settings) {
+      async draw(camera, clear, width, height, lighting, light, settings) {
         if (disposed) throw Error('Model has been disposed')
+        if (!pipeline) {
+          // SMAA and deferred views never draw directly to the canvas.
+          pipeline = await sharedPipeline('forward', shader)
+          if (disposed) throw Error('Model has been disposed')
+        }
         if (data.skinInputs?.byteLength) device.queue.writeBuffer(joints, 0, data.jointMatrices)
         if (!depth || depth.width !== width || depth.height !== height) {
           depth?.destroy()
