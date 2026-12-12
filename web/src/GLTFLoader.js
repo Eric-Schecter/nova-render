@@ -259,6 +259,11 @@ export async function loadGLB(url, { pack = true, materialVariant } = {}) {
       const stride = json.bufferViews[a.bufferView].byteStride || elementSize
       start = bufferElement(a.bufferView, a.byteOffset ?? 0, i, stride, elementSize)
     }
+    // Dense float vectors dominate position, normal and texture reads.
+    if (a.componentType === 5126 && components === 3)
+      return [raw.getFloat32(start, true), raw.getFloat32(start + 4, true), raw.getFloat32(start + 8, true)]
+    if (a.componentType === 5126 && components === 2)
+      return [raw.getFloat32(start, true), raw.getFloat32(start + 4, true)]
     return Array.from({ length: components }, (_, k) =>
       signedDivisor
         ? Math.max(-1, (size === 1 ? raw.getInt8(start + k) : raw.getInt16(start + k * size, true)) / signedDivisor)
@@ -270,6 +275,22 @@ export async function loadGLB(url, { pack = true, materialVariant } = {}) {
             ? raw.getUint16(start + k * size, true) / (uvDivisor || 1)
             : raw.getUint8(start + k) / (uvDivisor || 1),
     )
+  }
+  function indexReader(accessor) {
+    if (accessor === undefined) return (i) => i
+    const a = json.accessors[accessor]
+    if (a.sparse || a.bufferView === undefined)
+      return (i) => element(accessor, i, 'SCALAR', 1)[0]
+    if (a.type !== 'SCALAR' || a.normalized) throw Error('Unsupported glTF accessor')
+    const size = { 5121: 1, 5123: 2, 5125: 4 }[a.componentType]
+    const step = json.bufferViews[a.bufferView].byteStride || size
+    const offset = a.byteOffset ?? 0
+    // Primitive validation bounds every index read to [0, count).
+    const start = bufferElement(a.bufferView, offset, 0, step, size)
+    bufferElement(a.bufferView, offset, a.count - 1, step, size)
+    if (size === 1) return (i) => raw.getUint8(start + i * step)
+    if (size === 2) return (i) => raw.getUint16(start + i * step, true)
+    return (i) => raw.getUint32(start + i * step, true)
   }
   const instanceExtension = 'EXT_mesh_gpu_instancing'
   const originalNodeCount = json.nodes.length
@@ -322,6 +343,7 @@ export async function loadGLB(url, { pack = true, materialVariant } = {}) {
     return color.map((v) => Math.max(0, Math.min(1, v)))
   }
   const vertices = [],
+    corners = [],
     min = [Infinity, Infinity, Infinity],
     max = [-Infinity, -Infinity, -Infinity],
     active = new Set()
@@ -460,9 +482,10 @@ export async function loadGLB(url, { pack = true, materialVariant } = {}) {
           : mode === 4 ? inputCount / 3 : inputCount - 2
         const stride = pointList || line ? 6 : 3
         const count = primitiveCount * stride
-        if (vertices.length / modelVertexFloats + count > 10000000)
+        if (corners.length + count > 10000000)
           throw Error('Oversized model mesh')
         const volumeScale = extensions.KHR_materials_volume ? Math.cbrt(Math.abs(det)) : 1
+        const readIndex = indexReader(p.indices)
         const lineEndpoint = [0, 1, 0, 0, 1, 1]
         function vertexIndex(i) {
           const primitive = Math.floor(i / stride), corner = i % stride
@@ -474,7 +497,7 @@ export async function loadGLB(url, { pack = true, materialVariant } = {}) {
             i = primitive + (primitive % 2 && corner < 2 ? 1 - corner : corner)
           else if (mode === 6)
             i = corner === 0 ? 0 : primitive + corner
-          return p.indices === undefined ? i : element(p.indices, i, 'SCALAR', 1)[0]
+          return readIndex(i)
         }
         const weights = node.weights ?? json.meshes[node.mesh].weights ?? []
         if (weights.length && weights.length !== (p.targets?.length ?? 0))
@@ -503,6 +526,14 @@ export async function loadGLB(url, { pack = true, materialVariant } = {}) {
             ),
           )
         }
+        // Reuse only primitive-local, corner-independent attributes. Generated
+        // normals, line corners and animation streams require separate entries.
+        const reuse = !animation && stride === 3 && p.indices !== undefined &&
+          p.attributes.NORMAL !== undefined
+        // Bound scratch space even for huge or sparse accessors. Collisions
+        // only evict a cached vertex, never substitute a different index.
+        const slots = reuse ? Math.min(count, 65536) : 0
+        const cache = reuse ? new Uint32Array(slots * 2) : null
         for (let i = 0; i < count; i++) {
           if (stride === 3 && mode !== 4 && i % 3 === 0 && p.indices !== undefined) {
             const a = vertexIndex(i), b = vertexIndex(i + 1), c = vertexIndex(i + 2)
@@ -512,9 +543,19 @@ export async function loadGLB(url, { pack = true, materialVariant } = {}) {
             }
           }
           const index = vertexIndex(
-              det < 0 && stride === 3 ? i - (i % 3) + (i % 3 === 1 ? 2 : i % 3 === 2 ? 1 : 0) : i,
-            ),
-            pos = positionAt(index),
+            det < 0 && stride === 3 ? i - (i % 3) + (i % 3 === 1 ? 2 : i % 3 === 2 ? 1 : 0) : i,
+          )
+          if (cache) {
+            const at = (index % slots) * 2
+            if (cache[at] === index && cache[at + 1]) {
+              corners.push(cache[at + 1] - 1)
+              continue
+            }
+            cache[at] = index
+            cache[at + 1] = vertices.length + 1
+          }
+          corners.push(vertices.length)
+          const pos = positionAt(index),
             normal =
               p.attributes.NORMAL !== undefined
                 ? morph('NORMAL', element(p.attributes.NORMAL, index, 'VEC3', 3), index)
@@ -572,6 +613,14 @@ export async function loadGLB(url, { pack = true, materialVariant } = {}) {
     animation.scale = 2 / size
   }
   if (json.materials.length > materialSlotLimit) throw Error('At most 512 material slots are supported')
+  // Keep double precision until normalization, then expand directly into
+  // the upload buffer in the original (including mirrored) winding order.
+  const expanded = new Float32Array(corners.length * modelVertexFloats)
+  for (let i = 0; i < corners.length; i++) {
+    const from = corners[i], to = i * modelVertexFloats
+    for (let k = 0; k < modelVertexFloats; k++) expanded[to + k] = vertices[from + k]
+  }
+  vertices.length = corners.length = 0
   const materials = []
   for (const [materialIndex, material] of json.materials.entries()) {
     const pbr = material.pbrMetallicRoughness || {}
@@ -719,7 +768,7 @@ export async function loadGLB(url, { pack = true, materialVariant } = {}) {
   const data = {
     animation,
     hasTransmission,
-    vertices: new Float32Array(vertices),
+    vertices: expanded,
     sourceMinimum: min,
     sourceMaximum: max,
     materials,

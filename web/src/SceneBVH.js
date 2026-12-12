@@ -10,8 +10,8 @@ function area(bounds, offset) {
 }
 
 function clearBounds(bounds, offset) {
-  bounds.fill(Infinity, offset, offset + 3)
-  bounds.fill(-Infinity, offset + 3, offset + 6)
+  bounds[offset] = bounds[offset + 1] = bounds[offset + 2] = Infinity
+  bounds[offset + 3] = bounds[offset + 4] = bounds[offset + 5] = -Infinity
 }
 
 function extendBounds(target, at, source, from) {
@@ -64,8 +64,8 @@ export function buildSceneSAH(vertices, triangles, nodes, leafSize = 8) {
     }
     const index = nodes.length
     const node = {
-      minimum: Array.from(rangeBounds.subarray(0, 3)),
-      maximum: Array.from(rangeBounds.subarray(3)),
+      minimum: [rangeBounds[0], rangeBounds[1], rangeBounds[2]],
+      maximum: [rangeBounds[3], rangeBounds[4], rangeBounds[5]],
       first,
       count,
     }
