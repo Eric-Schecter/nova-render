@@ -1,3 +1,5 @@
+import { modelTriangleFloats } from './ModelVertex.js'
+import { instanceBVH } from './InstanceBVH.js'
 import { lightRecords } from './Lighting.js'
 import { copyAmbientOcclusion } from './AmbientOcclusion.js'
 import { buildLightSampling } from './LightSampling.js'
@@ -94,7 +96,7 @@ export async function createPathView(device, data, shaderDirectory, { linearOutp
     }
   }
   try {
-    const bvh = buildBVH(data.vertices)
+    const bvh = data.parts ? instanceBVH(data.parts) : buildBVH(data.vertices)
     const nodes = buffer(bvh.nodes),
       vertices = buffer(bvh.vertices),
       params = buffer(new Uint8Array(1552))
@@ -312,6 +314,45 @@ export async function createPathView(device, data, shaderDirectory, { linearOutp
       samples = 0
     }
     return {
+      refit(next) {
+        if (
+          !bvh.refit ||
+          !next.parts ||
+          data.rayBase !== next.rayBase ||
+          data.parts.length !== next.parts.length ||
+          data.parts.some(
+            (part, i) =>
+              part.assetId !== next.parts[i].assetId ||
+              part.vertices.length !== next.parts[i].vertices.length,
+          )
+        )
+          return false
+        const { changed, branches } = bvh.refit(next.parts)
+        const updated = buildLightSampling(next, images, bvh.vertices, bvh.originalIds).words
+        if (updated.length !== lights.words.length) {
+          bvh.refit(data.parts)
+          return false
+        }
+        // Preserve the environment distribution, which does not depend on transforms.
+        lights.words[5] = updated[5]
+        lights.words.set(updated.subarray(8, updated[3]), 8)
+        device.queue.writeBuffer(material, total, lights.words, 0, updated[3])
+        for (const { base, end, tri, ids } of changed) {
+          device.queue.writeBuffer(nodes, base * 48, bvh.nodes, base * 48, (end - base) * 48)
+          device.queue.writeBuffer(
+            vertices,
+            tri * modelTriangleFloats * 4,
+            bvh.vertices,
+            tri * modelTriangleFloats,
+            ids.length * modelTriangleFloats,
+          )
+        }
+        if (branches.length > 64) device.queue.writeBuffer(nodes, 0, bvh.nodes)
+        else for (const i of branches) device.queue.writeBuffer(nodes, i * 4, bvh.nodes, i * 4, 48)
+        data = next
+        samples = 0
+        return true
+      },
       get samples() {
         return samples
       },

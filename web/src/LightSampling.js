@@ -64,6 +64,7 @@ export function buildLightSampling(data, images, vertices, originalIds) {
   const records = [],
     weights = []
   for (let id = 0; id < vertices.length / modelTriangleFloats; id++) {
+    if (!emitters[Math.max(0, vertices[id * modelTriangleFloats + 3] - 1)].mean) continue
     const a = id * modelTriangleFloats,
       b = a + modelVertexFloats,
       c = b + modelVertexFloats,

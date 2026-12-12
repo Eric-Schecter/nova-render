@@ -988,6 +988,7 @@ export async function createModelView(device, context, url, shaderURL, suppliedD
         if (disposed) throw Error('Model has been disposed')
         const source = rayProvider ? rayProvider() : data
         if (!source.vertices.length) throw Error('Path tracing requires a loaded model')
+        if (pathView && pathData !== source && pathView.refit(source)) pathData = source
         if (!pathView || pathData !== source) {
           const next = await createPathView(
             device,

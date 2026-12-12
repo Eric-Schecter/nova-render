@@ -84,9 +84,10 @@ export class SceneData {
     if (m.poseBounds) {
       const { minimum, maximum } = m.poseBounds
       if (!this.sourceSpaces.get(id)) return { minimum: [...minimum], maximum: [...maximum] }
-      const low = m.data.sourceMinimum, high = m.data.sourceMaximum
-      const half = Math.max(...high.map((v, k) => v - low[k])) * .5
-      const toSource = (v, k) => v * half + (low[k] + high[k]) * .5
+      const low = m.data.sourceMinimum,
+        high = m.data.sourceMaximum
+      const half = Math.max(...high.map((v, k) => v - low[k])) * 0.5
+      const toSource = (v, k) => v * half + (low[k] + high[k]) * 0.5
       return { minimum: minimum.map(toSource), maximum: maximum.map(toSource) }
     }
     if (m.data.animation) {
@@ -134,9 +135,11 @@ export class SceneData {
     if (pose.positions.length !== old.count * 3 || pose.normals.length !== pose.positions.length)
       throw Error('Geometry pose must match the original vertex count')
     const data = { ...old.data, vertices: old.data.vertices.slice() }
-    const low = data.sourceMinimum, high = data.sourceMaximum
+    const low = data.sourceMinimum,
+      high = data.sourceMaximum
     const scale = Math.max(...high.map((v, k) => v - low[k]))
-    const minimum = [Infinity, Infinity, Infinity], maximum = [-Infinity, -Infinity, -Infinity]
+    const minimum = [Infinity, Infinity, Infinity],
+      maximum = [-Infinity, -Infinity, -Infinity]
     for (let i = 0; i < old.count; ++i) {
       const at = i * modelVertexFloats
       const n = pose.normals.subarray(i * 3, i * 3 + 3)
@@ -144,7 +147,9 @@ export class SceneData {
       if (!(length > 0) || !Number.isFinite(length)) throw Error('Invalid geometry pose normal')
       for (let k = 0; k < 3; ++k) {
         const position = pose.positions[i * 3 + k]
-        const local = Math.fround(((position - low[k]) / scale - (high[k] - low[k]) / scale * .5) * 2)
+        const local = Math.fround(
+          ((position - low[k]) / scale - ((high[k] - low[k]) / scale) * 0.5) * 2,
+        )
         if (!Number.isFinite(local)) throw Error('Invalid geometry pose position')
         data.vertices[at + k] = local
         data.vertices[at + 4 + k] = n[k] / length
@@ -157,7 +162,12 @@ export class SceneData {
     for (let i = 3; i < packed.length; i += modelVertexFloats)
       packed[i] = this.model.vertices[first + i]
     this.meshes = new Map(this.meshes)
-    this.meshes.set(id, { ...old, data, picking: old.picking.refit(data), poseBounds: { minimum, maximum } })
+    this.meshes.set(id, {
+      ...old,
+      data,
+      picking: old.picking.refit(data),
+      poseBounds: { minimum, maximum },
+    })
     if (old.shadowNodes) {
       this.shadowKey = ''
       const assets = this.assetsSnapshot.map((asset) => ({
@@ -184,39 +194,60 @@ export class SceneData {
     )
     const paths = new Map()
     const strategies = new Map()
-    const variants = new Map(), geometries = new Map(), lighting = new Map()
+    const variants = new Map(),
+      geometries = new Map(),
+      lighting = new Map()
     for (const a of assets) {
       if (
         !a ||
         typeof a.id !== 'string' ||
         !a.id ||
         paths.has(a.id) ||
-        (a.geometry === undefined ? typeof a.url !== 'string' || !a.url
-          : a.url !== undefined || !a.geometry || typeof a.geometry !== 'object' || a.materialVariant !== undefined) ||
+        (a.geometry === undefined
+          ? typeof a.url !== 'string' || !a.url
+          : a.url !== undefined ||
+            !a.geometry ||
+            typeof a.geometry !== 'object' ||
+            a.materialVariant !== undefined) ||
         (a.sourceSpace !== undefined && typeof a.sourceSpace !== 'boolean') ||
-        (a.materialVariant !== undefined && (!Number.isInteger(a.materialVariant) || a.materialVariant < 0)) ||
+        (a.materialVariant !== undefined &&
+          (!Number.isInteger(a.materialVariant) || a.materialVariant < 0)) ||
         (a.bvh !== undefined && a.bvh !== 'sah' && a.bvh !== 'median')
       )
         throw Error('Invalid scene asset ID, URL, sourceSpace or BVH strategy')
       const overrides = a.materialLighting ?? {}
       if (typeof overrides !== 'object' || Array.isArray(overrides))
         throw Error('Invalid scene material lighting')
-      lighting.set(a.id, Object.entries(overrides).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([name, value]) => {
-        if (!name || !value || typeof value !== 'object' || (!Object.hasOwn(value, 'lighting') && !Object.hasOwn(value, 'viewAngleOpacity')) ||
-            Object.keys(value).some((key) => key !== 'lighting' && key !== 'toon' && key !== 'viewAngleOpacity'))
-          throw Error('Invalid scene material lighting override')
-        const { lighting, toon, viewAngleOpacity } = validateMaterial(value)
-        const override = Object.hasOwn(value, 'lighting') ? { lighting, toon } : {}
-        if (Object.hasOwn(value, 'viewAngleOpacity')) override.viewAngleOpacity = viewAngleOpacity
-        return [name, override]
-      }))
+      lighting.set(
+        a.id,
+        Object.entries(overrides)
+          .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+          .map(([name, value]) => {
+            if (
+              !name ||
+              !value ||
+              typeof value !== 'object' ||
+              (!Object.hasOwn(value, 'lighting') && !Object.hasOwn(value, 'viewAngleOpacity')) ||
+              Object.keys(value).some(
+                (key) => key !== 'lighting' && key !== 'toon' && key !== 'viewAngleOpacity',
+              )
+            )
+              throw Error('Invalid scene material lighting override')
+            const { lighting, toon, viewAngleOpacity } = validateMaterial(value)
+            const override = Object.hasOwn(value, 'lighting') ? { lighting, toon } : {}
+            if (Object.hasOwn(value, 'viewAngleOpacity'))
+              override.viewAngleOpacity = viewAngleOpacity
+            return [name, override]
+          }),
+      )
       paths.set(a.id, a.url)
       geometries.set(a.id, a.geometry)
       strategies.set(a.id, a.bvh)
       variants.set(a.id, a.materialVariant)
     }
     const ids = new Set(),
-      referenced = new Set(), casters = new Set()
+      referenced = new Set(),
+      casters = new Set()
     for (const i of input) {
       if (
         !i ||
@@ -238,18 +269,31 @@ export class SceneData {
       if (i.castShadow !== false) casters.add(i.assetId)
     }
     const key = JSON.stringify(
-      [...referenced].sort().map((id) => [id, paths.get(id), strategies.get(id), variants.get(id), lighting.get(id)]),
+      [...referenced]
+        .sort()
+        .map((id) => [id, paths.get(id), strategies.get(id), variants.get(id), lighting.get(id)]),
     )
-    const rebuild = !this.model || key !== this.key
-      || [...referenced].some((id) => this.meshes.get(id)?.geometry !== geometries.get(id))
+    const rebuild =
+      !this.model ||
+      key !== this.key ||
+      [...referenced].some((id) => this.meshes.get(id)?.geometry !== geometries.get(id))
     if (rebuild) {
       const next = new Map()
       for (const id of [...referenced].sort()) {
-        const previous = this.meshes.get(id), geometry = geometries.get(id)
+        const previous = this.meshes.get(id),
+          geometry = geometries.get(id)
         const overrideKey = JSON.stringify(lighting.get(id))
-        const reuse = previous && previous.url === paths.get(id) && previous.materialVariant === variants.get(id) && previous.geometry === geometry && previous.overrideKey === overrideKey
-        let data = reuse ? previous.data
-            : geometry ? buildSceneGeometry(geometry) : await loadGLB(paths.get(id), { pack: false, materialVariant: variants.get(id) })
+        const reuse =
+          previous &&
+          previous.url === paths.get(id) &&
+          previous.materialVariant === variants.get(id) &&
+          previous.geometry === geometry &&
+          previous.overrideKey === overrideKey
+        let data = reuse
+          ? previous.data
+          : geometry
+            ? buildSceneGeometry(geometry)
+            : await loadGLB(paths.get(id), { pack: false, materialVariant: variants.get(id) })
         if (!reuse && lighting.get(id).length) {
           const materials = [...data.materials]
           for (const [name, override] of lighting.get(id)) {
@@ -289,18 +333,21 @@ export class SceneData {
       packed.vertices = new Float32Array(vertexCount)
       if ([...next.values()].some((m) => m.data.animation)) {
         let bytes = (vertexCount / modelVertexFloats) * 64
-        for (const {data} of next.values())
-          if (data.skinInputs) bytes += data.skinInputs.length - data.vertices.length / modelVertexFloats * 64
-        if (bytes / 64 > 2 ** 24) throw Error("Scene morph data exceeds the storage index range")
+        for (const { data } of next.values())
+          if (data.skinInputs)
+            bytes += data.skinInputs.length - (data.vertices.length / modelVertexFloats) * 64
+        if (bytes / 64 > 2 ** 24) throw Error('Scene morph data exceeds the storage index range')
         packed.skinInputs = new Uint8Array(bytes)
       }
-      let offset = 0, deltaOffset = vertexCount / modelVertexFloats * 64
+      let offset = 0,
+        deltaOffset = (vertexCount / modelVertexFloats) * 64
       for (const m of next.values()) {
         m.first = offset / modelVertexFloats
         m.count = m.data.vertices.length / modelVertexFloats
         packed.vertices.set(m.data.vertices, offset)
         if (m.data.skinInputs) {
-          const start = offset / modelVertexFloats * 64, size = m.data.vertices.length / modelVertexFloats * 64
+          const start = (offset / modelVertexFloats) * 64,
+            size = (m.data.vertices.length / modelVertexFloats) * 64
           packed.skinInputs.set(m.data.skinInputs.subarray(0, size), start)
           packed.skinInputs.set(m.data.skinInputs.subarray(size), deltaOffset)
           const inputs = new Float32Array(packed.skinInputs.buffer, start, size / 4)
@@ -453,7 +500,9 @@ export class SceneData {
       draws.push({
         // Transmission can vary per vertex in imported assets. Keep such meshes
         // on both paths; only skip OIT when every fragment would be discarded.
-        needsOIT: !!m.data.hasTransmission || m.data.materials.some(material => material.alphaMode === 'BLEND'),
+        needsOIT:
+          !!m.data.hasTransmission ||
+          m.data.materials.some((material) => material.alphaMode === 'BLEND'),
         firstVertex: m.first,
         vertexCount: m.count,
         firstInstance: first,
@@ -530,18 +579,23 @@ export class SceneData {
     const animation = this.meshes.get(player.assetId).data.animation
     const nodes = animation.skins.flatMap((skin) => skin.joints)
     const nodeOffset = nodes.length
-    return [...new Set(nodes)].sort((a, b) => a - b).map((nodeIndex) => {
-      const first = (nodeOffset + nodeIndex) * 16
-      const world = multiply(instance.world, player.palette.subarray(first, first + 16)).map(Math.fround)
-      return { nodeIndex, name: animation.nodes[nodeIndex].name, world }
-    })
+    return [...new Set(nodes)]
+      .sort((a, b) => a - b)
+      .map((nodeIndex) => {
+        const first = (nodeOffset + nodeIndex) * 16
+        const world = multiply(instance.world, player.palette.subarray(first, first + 16)).map(
+          Math.fround,
+        )
+        return { nodeIndex, name: animation.nodes[nodeIndex].name, world }
+      })
   }
   applySkinBindings(players, instances) {
     const byId = new Map(instances.map((i) => [i.id, i]))
     for (const target of instances) {
       if (!target.skinSource) continue
       const source = byId.get(target.skinSource)
-      const src = players.get(target.skinSource), dst = players.get(target.id)
+      const src = players.get(target.skinSource),
+        dst = players.get(target.id)
       if (!source || source === target || source.skinSource || !src || !dst)
         throw Error('Skin binding requires two skinned instances and an independent source')
       const a = this.meshes.get(src.assetId).data.animation
@@ -550,8 +604,24 @@ export class SceneData {
       const normal = instanceNormal(target.world)
       if (!normal[15]) throw Error('Skin binding requires an invertible target transform')
       const offset = target.world.slice(12, 15)
-      const inverse = [normal[0], normal[4], normal[8], 0, normal[1], normal[5], normal[9], 0,
-        normal[2], normal[6], normal[10], 0, 0, 0, 0, 1]
+      const inverse = [
+        normal[0],
+        normal[4],
+        normal[8],
+        0,
+        normal[1],
+        normal[5],
+        normal[9],
+        0,
+        normal[2],
+        normal[6],
+        normal[10],
+        0,
+        0,
+        0,
+        0,
+        1,
+      ]
       for (let row = 0; row < 3; row++)
         inverse[12 + row] = -offset.reduce((sum, v, col) => sum + v * inverse[col * 4 + row], 0)
       const transform = multiply(inverse, source.world)
@@ -629,7 +699,11 @@ export class SceneData {
         }
         state.time = time
       }
-      next.set(id, { ...p, state, palette: evaluateAnimation(this.meshes.get(p.assetId).data, state) })
+      next.set(id, {
+        ...p,
+        state,
+        palette: evaluateAnimation(this.meshes.get(p.assetId).data, state),
+      })
     }
     this.applySkinBindings(next, this.pickInstances)
     let poseChanged = false
@@ -663,13 +737,24 @@ export class SceneData {
     }
     if (count * modelVertexFloats * Float32Array.BYTES_PER_ELEMENT > 128 * 1024 * 1024)
       throw Error('Ray scene geometry exceeds 128 MiB')
-    const vertices = new Float32Array(Math.max(modelTriangleFloats, count * modelVertexFloats))
-    let offset = 0
+    const previous = this.raySource === this.model ? this.rayCache?.parts : null
+    const parts = []
+    let first = 0
     for (const i of this.pickInstances) {
       const mesh = this.meshes.get(i.assetId),
         w = i.world,
         n = instanceNormal(w)
       if (n.every((v) => v === 0)) continue
+      if (!mesh.count) continue
+      const stamp = JSON.stringify([i.assetId, i.world, i.castShadow !== false])
+      const old = previous?.[parts.length]
+      if (old?.stamp === stamp && old.first === first) {
+        parts.push(old)
+        first += mesh.count / 3
+        continue
+      }
+      const vertices = new Float32Array(mesh.count * modelVertexFloats)
+      let offset = 0
       for (let j = 0; j < mesh.count; j++) {
         const at = (mesh.first + j) * modelVertexFloats,
           v = this.model.vertices.subarray(at, at + modelVertexFloats)
@@ -682,19 +767,21 @@ export class SceneData {
         vertices[offset + 10] = i.castShadow === false ? -1 : 0
         offset += modelVertexFloats
       }
+      if (!vertices.every(Number.isFinite)) throw Error('Ray scene transform overflows float32')
+      parts.push({ stamp, first, assetId: i.assetId, vertices })
+      first += mesh.count / 3
     }
-    if (!offset) {
-      offset = modelTriangleFloats
-      for (let i = 0; i < 3; i++) {
-        vertices[i * modelVertexFloats + 3] = 1
-        vertices[i * modelVertexFloats + 5] = 1
+    if (!parts.length) {
+      const vertices = new Float32Array(modelTriangleFloats)
+      for (let j = 0; j < 3; j++) {
+        vertices[j * modelVertexFloats + 3] = 1
+        vertices[j * modelVertexFloats + 5] = 1
       }
+      parts.push({ first: 0, vertices })
     }
-    const packed = vertices.slice(0, offset)
-    if (!packed.every(Number.isFinite)) throw Error('Ray scene transform overflows float32')
     this.raySource = this.model
     this.rayKey = key
-    this.rayCache = { ...this.model, vertices: packed }
+    this.rayCache = { ...this.model, parts, rayBase: this.model }
     return this.rayCache
   }
   getMaterials(id) {
@@ -713,9 +800,11 @@ export class SceneData {
     this.model = null
     // The snapshot clones procedural geometry. Reuse each resident geometry key
     // so rebuilding the packed model retains the edited material data.
-    const assets = this.assetsSnapshot.map(asset => asset.geometry
-      ? { ...asset, geometry: this.meshes.get(asset.id)?.geometry ?? asset.geometry }
-      : asset)
+    const assets = this.assetsSnapshot.map((asset) =>
+      asset.geometry
+        ? { ...asset, geometry: this.meshes.get(asset.id)?.geometry ?? asset.geometry }
+        : asset,
+    )
     return this.build(assets, this.inputSnapshot)
   }
   fork() {
