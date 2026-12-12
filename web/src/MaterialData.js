@@ -240,6 +240,38 @@ export function validateMaterial(m) {
   }
   return out
 }
+// Some slots also carry extension channels. Only copy unmodified RGBA
+// maps directly, otherwise the normal channel packer must run.
+function canCopyTile(m, slot) {
+  switch (slot) {
+    case 0: return true
+    case 1: return !m.specularTexture
+    case 2: return !m.thicknessTexture && !m.transmissionTexture
+    case 3: return !m.specularColorTexture
+    case 4: return !m.anisotropyTexture
+    case 5: return !m.sheenColorTexture
+    case 7: return !m.anisotropyTexture
+    default: return false
+  }
+}
+
+function copyTile(dst, width, x, y, src, size, slot) {
+  for (let py = 0; py < size + 4; py++) {
+    const from = Math.max(0, Math.min(size - 1, py - 2)) * size * 4
+    const to = ((y + py) * width + x) * 4
+    const right = to + (size + 2) * 4
+    dst.set(src.pixels.subarray(from, from + size * 4), to + 8)
+    // Metallic-roughness uses G/B. Absent thickness/transmission pack as white.
+    if (slot === 2) {
+      for (let i = to + 8; i < right; i += 4) dst[i] = dst[i + 3] = 255
+    }
+    for (let pad = 0; pad < 2; pad++) {
+      dst.copyWithin(to + pad * 4, to + 8, to + 12)
+      dst.copyWithin(right + pad * 4, right - 4, right)
+    }
+  }
+}
+
 export function packMaterials(data) {
   if (!data.materials?.length) return data
   if (data.materials.length > materialSlotLimit) throw Error('At most 512 material slots are supported')
@@ -356,6 +388,10 @@ export function packMaterials(data) {
       for (let k = 0; k < mapCount; k++) {
         const src = m[materialTextureKeys[k]] || defaults[k],
           dst = data.images[k].pixels
+        if (src.width === size && src.height === size && canCopyTile(m, k)) {
+          copyTile(dst, width, x, y, src, size, k)
+          continue
+        }
         const coordinate = (p, sourceSize) =>
           Math.round(Math.max(0, Math.min(1, (p - 2) / Math.max(1, size - 1))) * (sourceSize - 1))
         const columns = Int32Array.from(

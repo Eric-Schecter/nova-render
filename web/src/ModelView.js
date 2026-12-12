@@ -5,7 +5,7 @@ import { createHybridProbes, probeSceneBounds } from './HybridProbes.js'
 import { PickMesh } from './Picking.js'
 import { lightRecords } from './Lighting.js'
 import { copyFog, copyShadows } from './Atmosphere.js'
-import { materialMipmaps } from './TextureFiltering.js'
+import { materialMipmaps, encodeMaterialMips } from './TextureFiltering.js'
 import { createAnimationPlayer, poseAnimationGeometry } from './AnimationData.js'
 import { createPathView } from './PathView.js'
 import { loadGLB, sceneUniforms } from './ModelData.js'
@@ -38,6 +38,10 @@ function cubeTexture(device, data) {
     throw error
   }
 }
+// The preview and the full scene share a device and explicit bind group
+// layout. Keep just the most recent forward pipeline per device.
+const forwardPipelines = new WeakMap()
+
 export async function createModelView(device, context, url, shaderURL, suppliedData, loadOptions) {
   const data = suppliedData || (await loadGLB(url, loadOptions)),
     resources = []
@@ -111,11 +115,13 @@ export async function createModelView(device, context, url, shaderURL, suppliedD
         'Nova joint palette',
       ),
       textures = []
+    let mipEncoder
     for (const [slot, image] of data.images.entries()) {
-      const levels = materialMipmaps(image, slot)
+      const gpuMips = image.pixels && image.width * image.height >= 2048 * 2048
+      const levels = gpuMips ? [image] : materialMipmaps(image, slot)
       const texture = device.createTexture({
         size: [image.width, image.height],
-        mipLevelCount: levels.length,
+        mipLevelCount: gpuMips ? 1 + Math.floor(Math.log2(Math.max(image.width, image.height))) : levels.length,
         format: slot === 0 || slot === 4 ? 'rgba8unorm-srgb' : 'rgba8unorm',
         usage:
           GPUTextureUsage.TEXTURE_BINDING |
@@ -131,7 +137,12 @@ export async function createModelView(device, context, url, shaderURL, suppliedD
           { bytesPerRow: mip.width * 4 },
           [mip.width, mip.height],
         )
+      if (gpuMips) {
+        mipEncoder ??= device.createCommandEncoder()
+        encodeMaterialMips(device, mipEncoder, texture)
+      }
     }
+    if (mipEncoder) device.queue.submit([mipEncoder.finish()])
     instanceBuffer = makeBuffer(new Float32Array(48), GPUBufferUsage.STORAGE, 'Nova instances')
     cube = cubeTexture(device, fallbackEnvironment)
     backgroundCube = cubeTexture(device, fallbackEnvironment)
@@ -365,7 +376,14 @@ export async function createModelView(device, context, url, shaderURL, suppliedD
             }),
       })
     }
-    const pipeline = await pipelineFor(shader)
+    let entry = forwardPipelines.get(device)
+    if (!entry || entry.vert !== shader.vert || entry.frag !== shader.frag ||
+        entry.textureCount !== textures.length) {
+      const compiled = await pipelineFor(shader)
+      entry = { vert: shader.vert, frag: shader.frag, textureCount: textures.length, compiled }
+      forwardPipelines.set(device, entry)
+    }
+    const pipeline = entry.compiled
     let rasterLights = null,
       cachedBytes = new Float32Array(0),
       cachedShadows = new Float32Array(0)

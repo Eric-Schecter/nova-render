@@ -50,3 +50,23 @@ test('median picking hierarchy has the same bounds after a full refit', () => {
   const mesh = new PickMesh({ vertices })
   assert.deepEqual(mesh.nodes, mesh.refit({ vertices }).nodes)
 })
+
+test('row copies preserve gutters, metallic channels and packed overrides', () => {
+  const map = (bytes) => ({ width: 2, height: 2, pixels: Uint8Array.from(bytes) })
+  const tex = map(Array.from({ length: 16 }, (_, i) => i + 1))
+  const m = { ...surface(2, 20), baseColorTexture: tex, metallicRoughnessTexture: tex }
+  const model = packMaterials({ materials: [m, surface(2, 8)] })
+  const sample = (slot, x, y) => {
+    const image = model.images[slot]
+    const offset = (y * image.width + x) * 4
+    return Array.from(image.pixels.slice(offset, offset + 4))
+  }
+  assert.deepEqual(sample(0, 0, 0), [1, 2, 3, 4])
+  assert.deepEqual(sample(0, 5, 5), [13, 14, 15, 16])
+  assert.deepEqual(sample(0, 6, 5), [8, 0, 0, 255])
+  assert.deepEqual(sample(2, 5, 5), [255, 14, 15, 255])
+  m.transmissionTexture = tex
+  m.thicknessTexture = tex
+  packMaterials(model)
+  assert.deepEqual(sample(2, 5, 5), [14, 14, 15, 13])
+})
