@@ -57,9 +57,10 @@ for (const name of ['CarConcept.glb', 'Ground.glb', 'CleanStudio.nenv', 'QuarryC
   )
 }
 
-const path = await compile(await readMaterialShader('pathtrace'), {
-  compute: true,
-})
+const pathSource = await readMaterialShader('pathtrace')
+const path = await compile(pathSource, { compute: true })
+const plainPath = await compile('#define NOVA_PT_ONLY 1\n' + pathSource, { compute: true })
+path.pathCompute = plainPath.compute
 await writeFile('docs/public/generated/pathtrace.json', JSON.stringify(path))
 const present = await compile(await readFile('render/shaders/pathpresent.hlsl', 'utf8'))
 await writeFile('docs/public/generated/pathpresent.json', JSON.stringify(present))

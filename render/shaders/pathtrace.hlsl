@@ -631,8 +631,10 @@ struct PathVertex
 // Thread-private storage shared by the sequential subpath/MIS helpers. Passing
 // whole path arrays by value would duplicate them at every connection.
 // BDPT densities use surface area; the fixed camera-ray density cancels.
+#ifndef NOVA_PT_ONLY
 static PathVertex eyeVertices[9];
 static PathVertex lightVertices[9];
+#endif
 PathVertex        pathVertex(Hit hit, float3 origin, float3 direction)
 {
     Vertex a = sceneVertex(hit.primitive, 0), b = sceneVertex(hit.primitive, 1), c = sceneVertex(hit.primitive, 2);
@@ -1335,6 +1337,7 @@ float3 path(
     }
     return max(sum, 0);
 }
+#ifndef NOVA_PT_ONLY
 float sourcePdf(PathVertex p)
 {
     if (deltaSource(p))
@@ -1957,6 +1960,7 @@ void mltTransition(inout uint rng, inout float3 value, inout float intensity, in
     work[record + 5] = rng;
 }
 
+#endif
   [numthreads(8, 8, 1)] void CSMain(uint3 id : SV_DispatchThreadID)
 {
     uint4 frame = asuint(parameters[24]), options = asuint(parameters[25]);
@@ -1984,6 +1988,11 @@ void mltTransition(inout uint rng, inout float3 value, inout float intensity, in
         work[index * 4 + 2] = bits.z;
         work[index * 4 + 3] = bits.w;
     }
+#ifdef NOVA_PT_ONLY
+    // Keep BDPT path arrays and photon/MLT scratch out of the WebGPU PT kernel.
+    float3 sum = 0;
+    if (frame.x != 0) sum = accumulation[index].rgb;
+#else
     bool   useMLT       = (options.w & 32u) != 0;
     uint   directOffset = mltPixels() * 10 + index * 4;
     float3 sum          = 0;
@@ -1994,6 +2003,7 @@ void mltTransition(inout uint rng, inout float3 value, inout float intensity, in
         [branch] if (useMLT) sum = asfloat(uint3(work[directOffset], work[directOffset + 1], work[directOffset + 2]));
         else sum                 = accumulation[index].rgb;
     }
+#endif
     for (uint sampleIndex = 0; sampleIndex < options.x; ++sampleIndex)
     {
         uint state = index * 1973u + (frame.x + sampleIndex) * 9277u + 89173u;
@@ -2001,6 +2011,9 @@ void mltTransition(inout uint rng, inout float3 value, inout float intensity, in
         float2 p         = (float2(id.xy) + float2(random(state), random(state))) / float2(frame.yz) * 2 - 1;
         float3 origin, direction;
         cameraRay(p, origin, direction);
+#ifdef NOVA_PT_ONLY
+        float3 value = path(origin, direction, state, frame.w);
+#else
         if (useMLT)
         {
             sum += path(origin, direction, state, 1);
@@ -2014,8 +2027,10 @@ void mltTransition(inout uint rng, inout float3 value, inout float intensity, in
             value += bidirectional(origin, direction, state, frame.w);
         if (usePhotons)
             value += photonCamera(origin, direction, state, frame.w);
+#endif
         sum += max(value, 0);
     }
+#ifndef NOVA_PT_ONLY
     if (useMLT)
     {
         work[directOffset]     = asuint(sum.x);
@@ -2024,6 +2039,7 @@ void mltTransition(inout uint rng, inout float3 value, inout float intensity, in
         uint at                = mltPixels() * 4 + index * 6;
         sum += float3(mltFilmChannel(at), mltFilmChannel(at + 2), mltFilmChannel(at + 4)) * asfloat(work[mltHeader()]);
     }
+#endif
     accumulation[index] = float4(sum, 1);
     if ((options.w & 4u) != 0)
     {

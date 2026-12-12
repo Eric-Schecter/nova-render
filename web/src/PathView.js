@@ -233,10 +233,16 @@ export async function createPathView(device, data, shaderDirectory, { linearOutp
         buffer: { type: binding >= 5 ? 'storage' : 'read-only-storage' },
       })),
     })
-    const compute = await device.createComputePipelineAsync({
-      layout: device.createPipelineLayout({ bindGroupLayouts: [computeLayout] }),
-      compute: { module: await module(kernel.compute), entryPoint: 'CSMain' },
-    })
+    const makePathPipeline = async (code) =>
+      device.createComputePipelineAsync({
+        layout: device.createPipelineLayout({ bindGroupLayouts: [computeLayout] }),
+        compute: { module: await module(code), entryPoint: 'CSMain' },
+      })
+    // Older shader bundles only have the general integrator.
+    const [compute, pathOnly] = await Promise.all([
+      makePathPipeline(kernel.compute),
+      kernel.pathCompute ? makePathPipeline(kernel.pathCompute) : null,
+    ])
     const aoPipelines = []
     for (let i = 0; i < 4; i++)
       aoPipelines.push(
@@ -538,7 +544,8 @@ export async function createPathView(device, data, shaderDirectory, { linearOutp
           }
         }
         const pass = encoder.beginComputePass()
-        pass.setPipeline(useAO ? aoPipelines[2] : compute)
+        const plainPath = (path.integrator ?? 'path') === 'path'
+        pass.setPipeline(useAO ? aoPipelines[2] : plainPath && pathOnly ? pathOnly : compute)
         pass.setBindGroup(0, computeGroup)
         pass.dispatchWorkgroups(Math.ceil(w / 8), Math.ceil(h / 8))
         pass.end()
