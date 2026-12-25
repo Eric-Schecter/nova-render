@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Ocean · Nova Render</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="./ocean.css" />
+    <style>
+      :root {
+        color-scheme: dark;
+      }
+      body {
+        margin: 0;
+        background: #091923;
+        color: #eef6f8;
+        font-family: system-ui, sans-serif;
+      }
+      main {
+        max-width: 1160px;
+        margin: 0 auto;
+        padding: clamp(14px, 3vw, 36px);
+      }
+      h1 {
+        font-size: clamp(24px, 3.5vw, 40px);
+        letter-spacing: -0.025em;
+        margin: 0;
+      }
+      h1 span {
+        font-size: 14px;
+        font-weight: 500;
+        letter-spacing: 0;
+        color: #79dfd7;
+        margin-left: 8px;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Ocean <span>Nova Render · WebGPU</span></h1>
+      <div data-ocean-demo>Loading ocean…</div>
+    </main>
+    <script type="module">
+      import { createRenderer } from '../src/Nova.js'
+      import { mountOceanDemo } from './ocean.js'
+      const host = document.querySelector('[data-ocean-demo]')
+      try {
+        window.oceanDemo = await mountOceanDemo(host, {
+          createRenderer,
+          shaderDirectory: '../assets/',
+          boatURL: './Mariner.glb',
+        })
+        window.addEventListener('pagehide', (event) => {
+          if (!event.persisted) window.oceanDemo.dispose()
+        })
+      } catch (error) {
+        host.textContent = 'Ocean could not start. ' + error.message
+        console.error(error)
+      }
+    </script>
+  </body>
+</html>

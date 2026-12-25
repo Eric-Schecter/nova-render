@@ -61,6 +61,7 @@ export default defineConfig({
           { text: '30 · Trees and grass', link: '/examples/vegetation-styles' },
           { text: "31 · Valley", link: "/examples/valley" },
           { text: "32 · Animated sword knight", link: "/examples/sword-card" },
+          { text: '33 · Ocean', link: '/examples/ocean' },
         ],
       },
       {
@@ -72,6 +73,7 @@ export default defineConfig({
           { text: 'Models and cameras', link: '/api/model' },
           { text: 'Skeletal animation', link: '/api/animation' },
           { text: 'Skybox and environment', link: '/api/environment' },
+          { text: 'Ocean', link: '/api/ocean' },
           { text: 'Render modes', link: '/api/render-mode' },
           { text: 'Ambient occlusion', link: '/api/ambient-occlusion' },
           { text: 'Anti-aliasing', link: '/api/antialiasing' },

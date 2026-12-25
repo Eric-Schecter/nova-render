@@ -34,6 +34,7 @@ export class GeometryLoader {
 
 cpSync(join(root, 'packages/web/bin'), join(stage, 'bin'), { recursive: true })
 cpSync(join(root, 'packages/web/README.md'), join(stage, 'README.md'))
+cpSync(join(root, 'docs/api/ocean.md'), join(stage, 'Ocean.md'))
 const version = readFileSync(join(root, 'CMakeLists.txt'), 'utf8').match(
   /project\(NovaRender VERSION ([\d.]+)/,
 )[1]
@@ -88,7 +89,7 @@ writeFileSync(
         './package.json': './package.json',
       },
       bin: { 'nova-web-assets': './bin/copy-assets.mjs' },
-      files: ['src', 'assets', 'bin', 'licenses', 'README.md'],
+      files: ['src', 'assets', 'bin', 'licenses', 'README.md', 'Ocean.md'],
       engines: { node: '>=20' },
     },
     null,

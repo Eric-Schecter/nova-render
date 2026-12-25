@@ -175,13 +175,13 @@ export async function createModelView(device, context, url, shaderURL, suppliedD
       addressModeU: 'repeat',
       addressModeV: 'repeat',
     })
-    const group = (texture, background) =>
+    const group = (texture, background, sceneUniform = uniform) =>
       device.createBindGroup({
         layout,
         entries: [
           { binding: 15, resource: { buffer: previousUniform } },
           { binding: 16, resource: { buffer: previousPalette } },
-          { binding: 0, resource: { buffer: uniform } },
+          { binding: 0, resource: { buffer: sceneUniform } },
           { binding: 1, resource: { buffer: vertices } },
           ...textures.map((t, i) => ({
             binding: modelTextureBinding(i),
@@ -798,6 +798,23 @@ export async function createModelView(device, context, url, shaderURL, suppliedD
             }
           } else if (oit) drawTransparent(pass, 0, data.vertices.length / modelVertexFloats, 0, 1)
           else pass.draw(data.vertices.length / modelVertexFloats)
+        }
+      },
+      // Borrow the prepared model for this frame only. Reuse live instances,
+      // morphs, skinning and alpha coverage instead of duplicating geometry.
+      oceanInputs() {
+        return {
+          environment: environment ? cube : null,
+          caster: data.vertices.length && currentScene ? {
+            layout,
+            uniform: currentScene,
+            draw(pass, casterUniform) {
+              pass.setBindGroup(0, group(cube, backgroundCube, casterUniform))
+              if (sceneDraws === null) pass.draw(data.vertices.length / modelVertexFloats)
+              else for (const d of sceneDraws)
+                if (d.instanceCount) pass.draw(d.vertexCount, d.instanceCount, d.firstVertex, d.firstInstance)
+            },
+          } : null,
         }
       },
       finishAA() {

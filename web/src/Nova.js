@@ -34,13 +34,15 @@ import { afterRasterBuilds, createModelPipelines } from './ModelPipelines.js'
 import { createModelView } from './ModelView.js'
 import { SceneData } from './SceneData.js'
 import { validateCamera, emptyModelData } from './ModelData.js'
-// Bind the same orbit interaction to an application-owned viewport or view group.
-export { attachOrbitControls }
+import { createOceanPass } from './OceanPass.js'
+export { attachOrbitControls, createOceanPass, createModelView, createModelPipelines }
 // Browser adapter. Native C++ backends and the web adapter share concepts, not binaries.
-export async function createRenderer({ canvas, shaderDirectory = '/generated/', gpuTiming = false }) {
+export async function createRenderer({
+  canvas, shaderDirectory = '/generated/', gpuTiming = false, powerPreference,
+}) {
   if (!navigator.gpu)
     throw Error('WebGPU is unavailable. Use a supported browser over HTTPS or localhost.')
-  const adapter = await navigator.gpu.requestAdapter()
+  const adapter = await navigator.gpu.requestAdapter(powerPreference ? { powerPreference } : undefined)
   if (!adapter) throw Error('No WebGPU adapter available')
   const requiredLimits = canUseDeferred(adapter.limits) ? { ...deferredLimits } : {}
   if (canUseHalfReflections(adapter.limits))
@@ -71,6 +73,7 @@ class Renderer {
   #triangleShader
   #triangleAA = {}
   #aaView
+  #ocean
   #hybrid = defaultHybrid()
   getHybrid() {
     this.#check()
@@ -254,6 +257,7 @@ class Renderer {
       typeof next.textureFiltering !== 'boolean'
     )
       throw Error('Invalid AA settings')
+    if (this.#ocean.enabled && next.split) throw Error('Ocean does not support AA split')
     if (this.#viewportGrid.enabled && (next.method === 'msaa' || next.split))
       throw Error('Viewport grid does not support MSAA or AA split')
     if (this.#rasterSettings.pipeline === 'deferred' && next.method === 'msaa')
@@ -320,6 +324,20 @@ class Renderer {
   async #ensureAAView() {
     if (!this.#aaView) {
       const scene = {
+          get ocean() {
+            return owner.#ocean.enabled && owner.#rasterSettings.view === 'final' &&
+              (!this.hybrid || this.hybrid.view === 'final') ? owner.#ocean : null
+          },
+          oceanFrame: () => {
+            const sun = this.#lights === null ? this.#directionalLight :
+              this.#lights.find(l => l.enabled && l.type === 'directional')
+            return {
+              camera: this.getViewCamera(), model: this.#model,
+              light: sun ?? { ...this.#directionalLight, intensity: 0 },
+              shadows: this.#shadowSettings,
+              environment: this.#environmentSettings, hdr: this.#postSettings.enabled,
+            }
+          },
           get hybrid() {
             return owner.#renderMode === 'hybrid' ? owner.#hybrid : null
           },
@@ -335,6 +353,7 @@ class Renderer {
             return owner.#useHalfShadows()
           },
           get raster() {
+            if (this.ocean && !owner.#model) return { ...owner.#rasterSettings, pipeline: 'forward' }
             return owner.#useHalfShadows() || owner.#requiresDeferredMaterialPass() || owner.#hasViewportGrid()
               ? { ...owner.#rasterSettings, pipeline: 'deferred' }
               : owner.#rasterSettings
@@ -346,10 +365,10 @@ class Renderer {
             return owner.#hasRasterTransparency()
           },
           get encoded() {
-            return !owner.#model
+            return !owner.#model && !this.ocean
           },
           get solidBackground() {
-            return !(owner.#environment && owner.#environmentSettings.showBackground) && !owner.#hasViewportGrid()
+            return !this.ocean && !(owner.#environment && owner.#environmentSettings.showBackground) && !owner.#hasViewportGrid()
           },
           clear: () =>
             this.#clear.map((v, i) =>
@@ -378,7 +397,7 @@ class Renderer {
                 passes,
               )
             else if (
-              passes.some((pass) => pass.program === -1) &&
+              !this.#ocean.enabled && passes.some((pass) => pass.program === -1) &&
               !this.#triangleAA[passes.some((pass) => pass.ms) ? 4 : 1]
             ) {
               const count = passes.some((pass) => pass.ms) ? 4 : 1,
@@ -407,7 +426,7 @@ class Renderer {
           draw: (pass, motion, count, program, gbuffers, outlineGroup) => {
             if (this.#model)
               this.#model.drawAA(pass, motion, count, this.#environmentSettings, program, gbuffers, outlineGroup)
-            else {
+            else if (!this.#ocean.enabled) {
               pass.setPipeline(this.#triangleAA[count])
               pass.draw(3)
             }
@@ -439,7 +458,7 @@ class Renderer {
   async #drawAA(width, height, onSubmitted, overlap) {
     if (this.#requiresDeferredMaterialPass() && !canUseDeferred(this.#device.limits))
       throw Error('Fabric sheen requires deferred WebGPU support')
-    if (!this.#model && this.#rasterSettings.pipeline === 'deferred')
+    if (!this.#model && !this.#ocean.enabled && this.#rasterSettings.pipeline === 'deferred')
       throw Error('Deferred requires a model or scene')
     if (!this.#aaView) await this.#ensureAAView()
     const timedFrame = this.#device.features.has('timestamp-query') ? {
@@ -517,6 +536,7 @@ class Renderer {
   constructor(canvas, device, context, shaderDirectory, gpuTiming) {
     this.#shadowDiagnostics = gpuTiming === 'shadow-diagnostics' && device.features.has('timestamp-query')
     this.#shaderDirectory = shaderDirectory
+    this.#ocean = createOceanPass(device, { shaderDirectory })
     this.#canvas = canvas
     this.#device = device
     this.#outputContext = context
@@ -849,6 +869,7 @@ class Renderer {
         )
     }
     if (mode === 'ray-tracing') {
+      if (this.#ocean.enabled) throw Error('Disable ocean before path tracing')
       if (
         this.#pathSettings.integrator !== 'path' &&
         this.#lights?.some((light) => light.enabled && light.type === 'rectangle')
@@ -962,9 +983,23 @@ class Renderer {
   #animationPlaying() {
     return !!this.#model?.animations.length && this.#model.animationState.playing
   }
+  setOcean(value) {
+    this.#check()
+    if (value?.enabled && (this.#aoSettings.enabled || this.#renderMode === 'ray-tracing' || this.#aaSettings.split))
+      throw Error('Ocean requires Raster or Hybrid without separate AO preview or AA split')
+    this.#ocean.setOcean(value)
+    this.#resetAA()
+  }
+  getOceanSettings() { return this.#ocean.getOceanSettings() }
+  getOceanCapabilities() { return this.#ocean.getOceanCapabilities() }
+  setOceanTime(seconds) { this.#ocean.setOceanTime(seconds) }
+  sampleOcean(x, z) { return this.#ocean.sampleOcean(x, z) }
+  sampleOceanBatch(positions) { return this.#ocean.sampleOceanBatch(positions) }
+  sampleOceanGPU(positions) { return this.#ocean.sampleOceanGPU(positions) }
   setAmbientOcclusion(value) {
     this.#check()
     const next = copyAmbientOcclusion(value)
+    if (next.enabled && this.#ocean.enabled) throw Error('Disable ocean before the separate AO preview')
     if (next.enabled && this.#rasterSettings.pipeline === 'deferred')
       throw Error('Deferred cannot use the separate BVH AO preview path')
     if (next.enabled && this.#renderMode === 'hybrid')
@@ -1484,7 +1519,7 @@ class Renderer {
     this.#refreshAnimationShadows()
     this.#model?.setRasterSettings(this.#fogSettings, this.#shadowSettings, this.#lights,
       this.#viewportGrid, this.#clear)
-    if (!this.#pipeline && !this.#model) throw Error('Call setShader or loadModel first')
+    if (!this.#pipeline && !this.#model && !this.#ocean.enabled) throw Error('Call setShader, loadModel or enable the ocean first')
     const rect = this.#canvas.getBoundingClientRect()
     if (!rect.width || !rect.height) return 'skipped'
     const ratio = (window.devicePixelRatio || 1) * this.#renderScale
@@ -1527,7 +1562,7 @@ class Renderer {
       if (
         this.#renderMode !== 'ray-tracing' &&
         !this.#aoSettings.enabled &&
-        (this.#aaSettings.method !== 'off' ||
+        (this.#ocean.enabled || this.#aaSettings.method !== 'off' ||
           this.#postSettings.enabled ||
           this.#rasterSettings.pipeline === 'deferred' ||
           this.#requiresDeferredMaterialPass() ||
@@ -1609,6 +1644,7 @@ class Renderer {
     if (this.#pathFrame) cancelAnimationFrame(this.#pathFrame)
     this.#pathFrame = 0
     this.#aaView?.dispose()
+    this.#ocean.dispose()
     this.#model?.dispose()
     this.#surface?.dispose()
     this.#outputContext.unconfigure()

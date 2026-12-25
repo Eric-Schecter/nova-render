@@ -1,9 +1,9 @@
 # Nova Render Web — @nova/render-web
 
-Install the precompiled release archive, then copy its runtime assets:
+Install the local archive and copy its matching precompiled runtime assets.
 
 ```sh
-npm install https://github.com/Eric-Schecter/nova-render/releases/download/v0.10.58/nova-render-web-0.10.58.tgz
+npm install ./nova-render-web-0.11.0.tgz
 npx nova-web-assets --out public/nova
 ```
 
@@ -36,6 +36,22 @@ apps should pass the packaged `vert`/`frag` shader object or use the built-in vi
 
 No public distribution license has been assigned (`UNLICENSED`). Third-party notices
 are in `licenses/`. The generated package is private to prevent accidental publishing.
+
+## 0.11.0 · Ocean
+
+The opt-in ocean shares the model camera, scene depth, lighting and post-processing.
+Set time in seconds before sampling or drawing. Heights are world-space Y values.
+
+```js
+renderer.setOcean({ enabled: true, seed: 2026, quality: 'high', receiveShadows: true })
+renderer.setOceanTime(2.5)
+const [bow, stern] = renderer.sampleOceanBatch([[6, 0], [-6, 0]])
+await renderer.drawFrame()
+```
+
+For a custom frame graph, import `createOceanPass`, `createModelView` and
+`createModelPipelines` from the package root. See `Ocean.md` for shared
+device integration, buoyancy and supported render modes.
 
 ## Static scene instances
 

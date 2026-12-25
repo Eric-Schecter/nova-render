@@ -1,3 +1,4 @@
+import OceanPlayground from './OceanPlayground.vue'
 import ValleyStudy from "./ValleyStudy.vue"
 import EnvironmentStudy from './EnvironmentStudy.vue'
 import SkinStudy from './SkinStudy.vue'
@@ -21,6 +22,7 @@ import AntiAliasingPlayground from './AntiAliasingPlayground.vue'
 export default {
   extends: DefaultTheme,
   enhanceApp({ app }) {
+    app.component('OceanPlayground', OceanPlayground)
     app.component('PipelinePlayground', PipelinePlayground)
     app.component('MaterialAlphaPlayground', MaterialAlphaPlayground)
     app.component('MaterialPlayground', MaterialPlayground)

@@ -324,3 +324,4 @@ for (const name of ['Layers', 'LayersReverse', 'Mask', 'Quad', 'Back', 'Mirrored
     await readFile(`assets/MaterialSample/${name}.glb`),
   )
 }
+await import('./generate-ocean.mjs')

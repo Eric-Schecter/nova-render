@@ -1,0 +1,162 @@
+[data-ocean-demo] {
+  --sea-rule: var(--vp-c-divider, #284251);
+  --sea-faint: var(--vp-c-bg-soft, #112a38);
+  --sea-muted: var(--vp-c-text-2, #acc5d1);
+  --sea-accent: var(--vp-c-brand-1, #79dfd7);
+  --sea-tint: var(--vp-c-brand-soft, #154047);
+  min-width: 0;
+  color: var(--vp-c-text-1, #edf5fb);
+  font: 500 13px/1.45 var(--vp-font-family-base, system-ui, sans-serif);
+  font-variant-numeric: tabular-nums;
+  margin: 1em 0 1.5em;
+}
+[data-ocean-demo] * {
+  box-sizing: border-box;
+}
+[data-ocean-demo] canvas {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 16/9;
+  display: block;
+  touch-action: none;
+  background: #0f2634;
+  border-radius: 8px;
+  cursor: grab;
+}
+[data-ocean-demo] canvas:active {
+  cursor: grabbing;
+}
+[data-ocean-demo] :focus-visible {
+  outline: 2px solid var(--sea-accent);
+  outline-offset: 2px;
+}
+[data-ocean-demo] :is(.nv-seas, .nv-bar, .nv-boat, .nv-toggles) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 9px;
+  align-items: center;
+  padding: 10px 0;
+}
+[data-ocean-demo] :is(.nv-bar, .nv-boat, .nv-toggles) {
+  border-bottom: 1px solid var(--sea-rule);
+}
+[data-ocean-demo] :is(button, select, input[type='number']) {
+  font: inherit;
+  line-height: 1.4;
+  color: inherit;
+  border: 1px solid var(--sea-rule);
+  background: var(--sea-faint);
+  padding: 6px 10px;
+  border-radius: 6px;
+}
+[data-ocean-demo] :is(button, select, input) {
+  cursor: pointer;
+  accent-color: var(--sea-accent);
+}
+[data-ocean-demo] select {
+  appearance: auto;
+}
+[data-ocean-demo] input[type='number'] {
+  width: 113px;
+  cursor: text;
+}
+[data-ocean-demo] button:hover:enabled,
+[data-ocean-demo] button[aria-pressed='true'] {
+  border-color: var(--sea-accent);
+  color: var(--sea-accent);
+  background: var(--sea-tint);
+}
+[data-ocean-demo] button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+[data-ocean-demo] label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+[data-ocean-demo] input[type='checkbox'] {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+}
+[data-ocean-demo] input[type='file'] {
+  display: none;
+}
+[data-ocean-demo] [data-name] {
+  max-width: 48%;
+  margin-right: auto;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+[data-ocean-demo] input[data-time] {
+  width: 82px;
+  cursor: text;
+}
+[data-ocean-demo] [data-metrics] {
+  margin-left: auto;
+  color: var(--sea-accent);
+}
+[data-ocean-demo] :is([data-name], [data-time], .nv-help) {
+  color: var(--sea-muted);
+}
+[data-ocean-demo] .nv-help {
+  font-weight: 400;
+  margin-top: 12px;
+}
+[data-ocean-demo] [data-error]:not(:empty) {
+  color: var(--vp-c-danger-1, #ff9999);
+  padding: 12px;
+  overflow-wrap: anywhere;
+}
+[data-ocean-demo] .nv-sliders {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr));
+  gap: 14px 28px;
+  padding: 15px 0;
+  border-bottom: 1px solid var(--sea-rule);
+}
+[data-ocean-demo] .nv-sliders label {
+  display: grid;
+  grid-template-columns: 1fr auto;
+}
+[data-ocean-demo] .nv-sliders label:has(:disabled) {
+  opacity: 0.5;
+}
+[data-ocean-demo] output {
+  color: var(--sea-muted);
+}
+[data-ocean-demo] input[type='range'] {
+  width: 100%;
+  margin: 0;
+  grid-column: 1/-1;
+  appearance: auto;
+}
+[data-ocean-demo] .nv-toggles {
+  gap: 10px 20px;
+}
+@media (min-width: 860px) {
+  [data-ocean-demo] .nv-sliders {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+@media (max-width: 600px) {
+  [data-ocean-demo] canvas {
+    aspect-ratio: 5/4;
+  }
+  [data-ocean-demo] :is(.nv-seas, .nv-bar, .nv-boat) {
+    gap: 6px;
+  }
+  [data-ocean-demo] :is(button, select) {
+    padding: 5px 8px;
+  }
+}
+[data-ocean-demo] input[type='color'] {
+  appearance: auto;
+  width: 34px;
+  height: 25px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}

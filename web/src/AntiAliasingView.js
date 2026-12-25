@@ -951,10 +951,24 @@ export async function createAntiAliasingView({
       used.has(AREA) ? loadSmaaTables() : undefined,
       external?.prepare(w, h, settings, frames, passes),
     ])
+    // Finish opaque geometry (or deferred lighting) first. The water writes
+    // shared depth before transparent accumulation and the regular post chain.
+    const ocean = external?.ocean
+    const oceanTarget = ocean && passes.find(p => p.program === -1 || p.program === -5)
+    if (oceanTarget) {
+      const p = oceanTarget, target = textures[p.target]
+      await ocean.prepare({
+        ...external.oceanFrame(),
+        color: p.ms ? textures[19] : target,
+        resolveTarget: p.ms ? target : undefined,
+        depth: p.ms ? depthMS : depth,
+        viewport: { x: 1 + p.u[4], y: 1 + p.u[5], width: target.width - 2, height: target.height - 2 },
+      })
+    }
     check()
     let encoder = device.createCommandEncoder()
     device.pushErrorScope('validation')
-    const timed = device.features.has('timestamp-query') && (passes.length + 1) * 2 <= 256
+    const timed = device.features.has('timestamp-query') && (passes.length + (oceanTarget ? 4 : 1)) * 2 <= 256
     if (timed && !timingQueries) {
       timingQueries = device.createQuerySet({ type: 'timestamp', count: 256 })
       timingResolve = device.createBuffer({ size: 2048, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC })
@@ -1039,7 +1053,7 @@ export async function createAntiAliasingView({
                       ? [0, 0, 1, 1]
                       : p.u.slice(28, 32),
           loadOp: 'clear',
-          storeOp: p.ms ? 'discard' : 'store',
+          storeOp: p.ms && p !== oceanTarget ? 'discard' : 'store',
         }),
       )
       const query = stages.length * 2
@@ -1117,7 +1131,15 @@ export async function createAntiAliasingView({
       pass.end()
     }
     const replay = passes.findIndex(p => p.shadowReplay)
-    passes.forEach((p, i) => { if (i !== replay) render(p, i) })
+    passes.forEach((p, i) => {
+      if (i !== replay) render(p, i)
+      if (p === oceanTarget) ocean.encode(encoder, name => {
+        if (!timed) return
+        const index = stages.length * 2
+        stages.push(name)
+        return { querySet: timingQueries, beginningOfPassWriteIndex: index, endOfPassWriteIndex: index + 1 }
+      })
+    })
     // Display the encoded final output with a neutral copy pipeline? Display shader takes linear input,
     // so repeat its resolve directly to the canvas, rather than gamma-encoding AAOutput twice.
     render(passes.at(-1), passes.length, true)
