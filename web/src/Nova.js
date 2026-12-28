@@ -38,7 +38,7 @@ import { createOceanPass } from './OceanPass.js'
 export { attachOrbitControls, createOceanPass, createModelView, createModelPipelines }
 // Browser adapter. Native C++ backends and the web adapter share concepts, not binaries.
 export async function createRenderer({
-  canvas, shaderDirectory = '/generated/', gpuTiming = false, powerPreference,
+  canvas, shaderDirectory = '/generated/', gpuTiming = false, powerPreference, deferredDisplay,
 }) {
   if (!navigator.gpu)
     throw Error('WebGPU is unavailable. Use a supported browser over HTTPS or localhost.')
@@ -56,7 +56,7 @@ export async function createRenderer({
     device.destroy()
     throw Error('Cannot create a WebGPU canvas context')
   }
-  return new Renderer(canvas, device, context, shaderDirectory, gpuTiming)
+  return new Renderer(canvas, device, context, shaderDirectory, gpuTiming, deferredDisplay)
 }
 class Renderer {
   #canvas
@@ -444,6 +444,7 @@ class Renderer {
         device: this.#device,
         context: this.#context,
         scene,
+        deferredDisplay: this.#deferredDisplay,
       })
       if (this.#disposed) {
         view.dispose()
@@ -533,7 +534,9 @@ class Renderer {
   #shaderDirectory
   #camera = { yaw: 0, pitch: 0, distance: 3.6, exposure: 1 }
   #shadowDiagnostics
-  constructor(canvas, device, context, shaderDirectory, gpuTiming) {
+  #deferredDisplay
+  constructor(canvas, device, context, shaderDirectory, gpuTiming, deferredDisplay) {
+    this.#deferredDisplay = deferredDisplay
     this.#shadowDiagnostics = gpuTiming === 'shadow-diagnostics' && device.features.has('timestamp-query')
     this.#shaderDirectory = shaderDirectory
     this.#ocean = createOceanPass(device, { shaderDirectory })

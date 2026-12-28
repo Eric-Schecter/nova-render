@@ -94,6 +94,7 @@ export async function createAntiAliasingView({
   device: borrowedDevice,
   context: borrowedContext,
   scene: external,
+  deferredDisplay,
   shadowScene = false,
   hdrScene = false,
   reflectionScene = false,
@@ -941,6 +942,11 @@ export async function createAntiAliasingView({
       depthShadow?.destroy()
       depthShadow = undefined
     }
+    // Allow a single-sample deferred example to replace the final canvas copy.
+    // The O target already contains the normal sRGB result, including OIT and AA.
+    const customDisplay = deferredDisplay?.active && external?.raster?.pipeline === 'deferred' &&
+      external.raster.view === 'final' && !external.hybrid && !external.outlines &&
+      !settings.split && settings.zoom === 1 && ['off', 'fxaa', 'smaa'].includes(settings.method)
     const [displayPipeline] = await Promise.all([
       pipeline(passes.at(-1).program, 1, format),
       ...passes
@@ -949,6 +955,7 @@ export async function createAntiAliasingView({
           pass.pipeline = await pipeline(pass.program, pass.ms ? 4 : 1, 'rgba16float')
         }),
       used.has(AREA) ? loadSmaaTables() : undefined,
+      customDisplay ? deferredDisplay.prepare(device, format) : undefined,
       external?.prepare(w, h, settings, frames, passes),
     ])
     // Finish opaque geometry (or deferred lighting) first. The water writes
@@ -1084,6 +1091,17 @@ export async function createAntiAliasingView({
             }
           : {}),
       })
+      if (present && customDisplay) {
+        deferredDisplay.draw(pass, {
+          color: textures[O],
+          base: textures[85],
+          normals: textures[86],
+          positionAO: textures[87],
+          revealage: textures[90],
+        })
+        pass.end()
+        return
+      }
       if (native) {
         pass.setViewport(1 + p.u[4], 1 + p.u[5], target.width - 2, target.height - 2, 0, 1)
         if (p.program !== -3)

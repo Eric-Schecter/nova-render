@@ -1,4 +1,5 @@
 import { createRenderer } from '../src/Nova.js'
+import { addPine } from './ink/pine.js'
 
 const shore = (z) => 0.8 * Math.sin(0.32 * z)
 const bankHeight = (d) => 0.08 + 0.15 * Math.min(d, 2)
@@ -25,7 +26,7 @@ function mesh(colors) {
   }
   return { geometry, tri }
 }
-function valleyScene(directory) {
+function valleyScene(directory, detailed) {
   const cover = [
     [0.23, 0.32, 0.12],
     [0.16, 0.26, 0.13],
@@ -463,6 +464,12 @@ function valleyScene(directory) {
       k % 2,
     )
   }
+  let pineDetail
+  if (detailed) {
+    const tree = mesh(pine.geometry.materials.map((m) => m.baseColor.slice(0, 3)))
+    addPine(tree)
+    pineDetail = { id: 'pine', sourceSpace: true, geometry: tree.geometry }
+  }
   const assets = Object.entries({ land, water, pine, grass }).map(([id, m]) => ({
     id,
     sourceSpace: true,
@@ -502,13 +509,35 @@ function valleyScene(directory) {
     )
   }
   place('walker', 'fox', 2.45, 0.86, 0.9, 0.71)
-  return { assets, instances }
+  return { assets, instances, pineDetail }
 }
-export async function createValley(canvas, directory) {
-  const renderer = await createRenderer({ canvas, shaderDirectory: directory })
+export async function createValley(canvas, directory, { ink = false } = {}) {
+  const display = ink
+    ? (await import('./ink/landscape-pass.js')).createLandscapePass(directory)
+    : null
+  const renderer = await createRenderer({
+    canvas,
+    shaderDirectory: directory,
+    gpuTiming: ink,
+    deferredDisplay: display,
+  })
   try {
-    const { assets, instances } = valleyScene(directory)
-    await renderer.setScene(assets, instances)
+    if (ink) {
+      renderer.setRasterSettings({ pipeline: 'deferred' })
+      renderer.setAntiAliasing({ method: 'fxaa' })
+    }
+    const { assets, instances, pineDetail } = valleyScene(directory, ink)
+    const detailedInstances = instances.map((instance) => {
+      if (!ink || instance.assetId !== 'pine') return instance
+      const world = instance.world.slice()
+      const turn = world[14] * 2.4
+      world[2] = world[0] * Math.sin(turn)
+      world[8] = -world[2]
+      world[0] = world[10] = world[0] * Math.cos(turn)
+      return { ...instance, world }
+    })
+    const detailedAssets = ink ? assets.map((a) => (a.id === 'pine' ? pineDetail : a)) : assets
+    await renderer.setScene(detailedAssets, detailedInstances)
     renderer.setClearColor([0.49, 0.68, 0.82, 1])
     renderer.setLighting('pbr')
     renderer.setDirectionalLight({
@@ -522,13 +551,19 @@ export async function createValley(canvas, directory) {
       0,
       clips.findIndex((c) => /walk/i.test(c.name)),
     )
-    const withoutMirrors = instances.filter((instance) => !instance.id.startsWith('mirror'))
-    let mirrorEnabled = true,
+    let detailed = ink,
+      mirrorEnabled = true,
       shadowEnabled = true
     return {
-      async draw(t, shadows = true, mirrors = true, close = false) {
-        if (mirrors !== mirrorEnabled) {
-          await renderer.setScene(assets, mirrors ? instances : withoutMirrors)
+      camera: () => renderer.getViewCamera(),
+      async draw(t, shadows = true, mirrors = true, close = false, mode = 'pbr', branches = ink) {
+        if (mirrors !== mirrorEnabled || branches !== detailed) {
+          const scene = branches ? detailedInstances : instances
+          await renderer.setScene(
+            branches ? detailedAssets : assets,
+            mirrors ? scene : scene.filter((instance) => !instance.id.startsWith('mirror')),
+          )
+          detailed = branches
           mirrorEnabled = mirrors
         }
         if (shadows !== shadowEnabled) {
@@ -558,10 +593,16 @@ export async function createValley(canvas, directory) {
                 exposure: 1,
               },
         )
+        display?.setFrame(mode, renderer.getViewCamera())
         await renderer.drawFrame()
         await renderer.waitIdle()
+        // Per-pass timestamps can overlap on tile GPUs. Compare total spans.
+        if (ink) return { gpuMs: renderer.getRasterPassTiming()?.gpuSpanMs ?? null }
       },
-      dispose: () => renderer.dispose(),
+      dispose() {
+        display?.dispose()
+        renderer.dispose()
+      },
     }
   } catch (e) {
     renderer.dispose()
