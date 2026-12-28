@@ -2,7 +2,7 @@
 
 The [Ocean demo](../examples/ocean) runs entirely from static files. See the [integration guide](../api/ocean) for deployment and backend limits.
 
-## WebGPU and WebGL 2 in the source build
+## WebGPU and WebGL 2 · Web SDK 0.11.1
 
 Apple M4, headless Chrome 159.0.8154.113, 1920 × 1080, High. Both runs used the same Mariner GLB, five buoyancy probes, Sailing trial light and waves, seed 2026 and three-quarter camera. The ship and camera moved at 2 m/s starting at 2.5 s. Water shadows, foam and environment reflections were on. AA, post-processing and hull self-shadows were off.
 

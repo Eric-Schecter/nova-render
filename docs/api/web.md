@@ -24,7 +24,7 @@ The runnable source is `web/examples/triangle.js`; the documentation executes an
 
 ## Browser backends
 
-Compare backends in [Triangle](../examples/triangle), [Model loading](../examples/damaged-helmet), [Lighting](../examples/lighting), [Skybox and environment lighting](../examples/environment) and [Ocean](../examples/ocean). Deploy `triangle.json`, `model-webgl2.json` and `ocean-webgl2.json` from the same build as the JavaScript. Older packages only contain WGSL.
+Compare backends in [Triangle](../examples/triangle), [Model loading](../examples/damaged-helmet), [Lighting](../examples/lighting), [Skybox and environment lighting](../examples/environment) and [Ocean](../examples/ocean). Deploy `triangle.json`, `model-webgl2.json` and `ocean-webgl2.json` from the same build as the JavaScript. Install [Web SDK 0.11.1](../guide/package#web-npm-package) or later for both browser backends.
 
 | `backend` | Selection |
 | --- | --- |

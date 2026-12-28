@@ -82,7 +82,7 @@ writeFileSync(
       private: true,
       type: 'module',
       license: 'UNLICENSED',
-      description: 'Nova Render WebGPU renderer with precompiled shared HLSL shaders',
+      description: 'Nova Render WebGPU and WebGL 2 renderer with precompiled shared HLSL shaders',
       exports: {
         '.': './src/Nova.js',
         './assets/*': './assets/*',

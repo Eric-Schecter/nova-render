@@ -4,7 +4,9 @@ Project/repository: **Nova Render** / `nova-render`; CMake project: `NovaRender`
 
 Native uses a C++17 SDK and web uses an npm archive. Both use the CMake project version. Packaging commands generate local files without publishing. Downloads are in [GitHub Releases](https://github.com/Eric-Schecter/nova-render/releases).
 
-## Download 0.10.6
+Use [Web SDK 0.11.1](#web-npm-package) for WebGPU and WebGL 2. This release updates the browser SDK only.
+
+## Paired native and Web download 0.10.6
 
 [Release v0.10.6](https://github.com/Eric-Schecter/nova-render/releases/tag/v0.10.6) provides a macOS ARM64 Release C++ SDK, a WebGPU npm archive, and SHA-256 checksums. The latest Windows x64 SDK is [v0.10.1](https://github.com/Eric-Schecter/nova-render/releases/tag/v0.10.1). The macOS SDK and Web package are paired in `manifest.json` for nova-editor. Both desktop SDKs bundle SDL3. Applications using `render::Window` keep the same API. Migrate code constructing a renderer from an external window to `render::Window`.
 
@@ -78,12 +80,12 @@ Generate from the Nova repository:
 npm run pack:web
 ```
 
-This produces `build/packages/nova-render-web-0.10.6.tgz` and its SHA-256 file. It contains renderer modules, precompiled WGSL, SMAA tables and notices, excluding the documentation site, models, HDR maps and compiler tools.
+This produces `build/packages/nova-render-web-0.11.1.tgz` and its SHA-256 file. It contains renderer modules, precompiled WGSL and GLSL ES 3.00, SMAA tables and notices, excluding the documentation site, models, HDR maps and compiler tools.
 
 In another project (or use a verified local `.tgz` path):
 
 ```sh
-npm install https://github.com/Eric-Schecter/nova-render/releases/download/v0.10.6/nova-render-web-0.10.6.tgz
+npm install https://github.com/Eric-Schecter/nova-render/releases/download/v0.11.1/nova-render-web-0.11.1.tgz
 npx nova-web-assets --out public/nova
 ```
 
@@ -104,9 +106,9 @@ Install the generated `.tgz`, not the documentation package at the repository ro
 ```sh
 node scripts/packaging/check-sdk.mjs /path/to/sdk.tar.gz metal Release
 node scripts/packaging/check-sdk.mjs /path/to/sdk.zip vulkan Release
-node scripts/packaging/check-web.mjs build/packages/nova-render-web-0.10.6.tgz
+node scripts/packaging/check-web.mjs build/packages/nova-render-web-0.11.1.tgz
 ```
 
-Scripts copy consumers outside the repository. Native validation relocates the SDK, checks all imported library locations, then exercises two probes and a window. Web validation installs offline, copies assets and runs triangle/probe APIs in a real WebGPU browser.
+Scripts copy consumers outside the repository. Native validation relocates the SDK, checks all imported library locations, then exercises two probes and a window. Web validation installs offline, verifies the shader assets, runs WebGPU and checks automatic WebGL 2 fallback.
 
 Projects: `examples/sdk-consumer` and `examples/npm-consumer`. Version 0.10.6 was validated with macOS ARM64 Metal/Vulkan and Chrome WebGPU. The Windows x64 SDK was last validated with DirectX 12/Vulkan in v0.10.1. Drivers, OS graphics/window services and browser WebGPU remain runtime requirements. Models and environment maps are application-owned.

@@ -6,14 +6,14 @@ Use `renderer.setOcean({ enabled: true })` for an ordinary Nova scene. If your a
 
 ## Static deployment
 
-For WebGL 2, run `npm run pack:web` in the source checkout. Install that archive from `build/packages` in the consuming project and copy its matching assets. The original 0.11.0 release supports WebGPU only. Use the full package for GLB loading.
+Install the full [Web SDK 0.11.1](https://github.com/Eric-Schecter/nova-render/releases/tag/v0.11.1) for GLB loading and automatic WebGL 2 fallback. Run the asset copy command again when upgrading from 0.11.0.
 
 ```sh
-npm install ./nova-render-web-0.11.0.tgz
+npm install https://github.com/Eric-Schecter/nova-render/releases/download/v0.11.1/nova-render-web-0.11.1.tgz
 npx nova-web-assets --out public/nova
 ```
 
-Serve the application over HTTPS or localhost. The source build ships precompiled WGSL in `ocean.json` and GLSL ES 3.00 in `ocean-webgl2.json`. Both come from the same HLSL. Keep `model-webgl2.json` for the hull and its shadow caster. No shader service is required. Keep the JS modules and shader assets on the same SDK version. Adjust `shaderDirectory` and model URLs for deployment below a subpath. Supply your own GLBs and optional [HDR environment](./environment).
+Serve the application over HTTPS or localhost. The package ships precompiled WGSL in `ocean.json` and GLSL ES 3.00 in `ocean-webgl2.json`. Both come from the same HLSL. Keep `model-webgl2.json` for the hull and its shadow caster. No shader service is required. Keep the JS modules and shader assets on the same SDK version. Adjust `shaderDirectory` and model URLs for deployment below a subpath. Supply your own GLBs and optional [HDR environment](./environment).
 
 ## Add water to a scene
 
