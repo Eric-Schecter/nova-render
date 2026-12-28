@@ -1,0 +1,96 @@
+.ink-study {
+  --ink-line: var(--vp-c-divider, #bbb);
+  --ink-active: #984431;
+  font:
+    14px/1.5 system-ui,
+    sans-serif;
+  margin: 1rem 0;
+}
+.ink-study canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  touch-action: none;
+  cursor: crosshair;
+  background: #f7f2e6;
+}
+.ink-study .ink-row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin: 12px 0;
+}
+.ink-study :is(button, select) {
+  padding: 5px 12px;
+  border: 1px solid var(--ink-line);
+  border-radius: 5px;
+  font-size: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+.ink-study select {
+  appearance: auto;
+  background: var(--vp-c-bg);
+  padding: 5px;
+}
+.ink-study button[aria-pressed='true'] {
+  background: var(--ink-active);
+  color: white;
+  border-color: transparent;
+}
+.ink-study button:hover {
+  border-color: var(--ink-active);
+}
+.ink-study button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.ink-study [data-status] {
+  margin: 0 auto 0 5px;
+  font-size: 13px;
+  opacity: 0.72;
+}
+.ink-study progress {
+  display: block;
+  width: 100%;
+  height: 3px;
+  appearance: none;
+  border: none;
+}
+.ink-study progress::-webkit-progress-bar {
+  background: var(--ink-line);
+}
+.ink-study progress::-webkit-progress-value {
+  background: var(--ink-active);
+}
+.ink-study .ink-sliders {
+  border-top: 1px solid var(--ink-line);
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 14px 26px;
+  padding: 16px 0;
+}
+.ink-study output {
+  float: right;
+  opacity: 0.73;
+  font-variant-numeric: tabular-nums;
+}
+.ink-study input {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  margin: 6px 0 0;
+  accent-color: #ad523e;
+  cursor: pointer;
+}
+@media (max-width: 700px) {
+  .ink-study .ink-sliders {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+  .ink-study :is(button, select) {
+    padding: 4px 7px;
+    font-size: 12px;
+  }
+}

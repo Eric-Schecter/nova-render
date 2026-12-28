@@ -325,3 +325,4 @@ for (const name of ['Layers', 'LayersReverse', 'Mask', 'Quad', 'Back', 'Mirrored
   )
 }
 await import('./generate-ocean.mjs')
+await import('./generate-ink.mjs')

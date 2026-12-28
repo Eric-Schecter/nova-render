@@ -62,6 +62,7 @@ export default defineConfig({
           { text: "31 · Valley", link: "/examples/valley" },
           { text: "32 · Animated sword knight", link: "/examples/sword-card" },
           { text: '33 · Ocean', link: '/examples/ocean' },
+          { text: '34 · Ink painting', link: '/examples/ink' },
         ],
       },
       {

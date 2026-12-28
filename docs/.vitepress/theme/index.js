@@ -1,3 +1,4 @@
+import InkStudy from './InkStudy.vue'
 import OceanPlayground from './OceanPlayground.vue'
 import ValleyStudy from "./ValleyStudy.vue"
 import EnvironmentStudy from './EnvironmentStudy.vue'
@@ -23,6 +24,7 @@ export default {
   extends: DefaultTheme,
   enhanceApp({ app }) {
     app.component('OceanPlayground', OceanPlayground)
+    app.component('InkStudy', InkStudy)
     app.component('PipelinePlayground', PipelinePlayground)
     app.component('MaterialAlphaPlayground', MaterialAlphaPlayground)
     app.component('MaterialPlayground', MaterialPlayground)
