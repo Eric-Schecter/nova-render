@@ -28,6 +28,10 @@ jobs:
           tar -xzf "$RUNNER_TEMP/dxc.tar.gz" -C "$RUNNER_TEMP/dxc"
           echo "NOVA_DXC_EXECUTABLE=$RUNNER_TEMP/dxc/bin/dxc" >> "$GITHUB_ENV"
           echo "LD_LIBRARY_PATH=$RUNNER_TEMP/dxc/lib" >> "$GITHUB_ENV"
+      - name: Install SPIRV-Cross for WebGL 2
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends spirv-cross
       - run: npm ci
       - uses: actions/configure-pages@v6.0.0
       - name: Reuse verified SDK raster shaders when HLSL matches

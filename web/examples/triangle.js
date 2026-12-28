@@ -7,9 +7,10 @@ export async function showTriangle(
   shader,
   background = [0.025, 0.035, 0.055, 1],
   shaderDirectory = '/generated/',
+  backend = 'auto',
 ) {
   const renderer = instrumentRenderer(
-    await Nova.createRenderer({ canvas, shaderDirectory }),
+    await Nova.createRenderer({ canvas, shaderDirectory, backend }),
     canvas,
   )
   try {

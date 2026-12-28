@@ -244,6 +244,7 @@ export async function mountOceanDemo(host, { createRenderer, shaderDirectory, bo
   const query = (s) => host.querySelector(s)
   const canvas = query('canvas')
   const renderer = await createRenderer({
+    backend: 'webgpu',
     canvas,
     shaderDirectory,
     powerPreference: 'high-performance',

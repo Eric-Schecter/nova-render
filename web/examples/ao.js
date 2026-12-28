@@ -8,7 +8,7 @@ export const aoCameras = {
   overview: { yaw: 35, pitch: 20, distance: 2.8, exposure: 1, target: [0, 0, 0] },
 }
 export async function showAO(canvas, modelURL, shaderDirectory, camera, { onError } = {}) {
-  const renderer = await Nova.createRenderer({ canvas, shaderDirectory }),
+  const renderer = await Nova.createRenderer({ canvas, shaderDirectory, backend: 'webgpu' }),
     meter = createFrameMeter(),
     events = new AbortController()
   let panel,

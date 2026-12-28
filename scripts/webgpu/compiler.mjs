@@ -1,9 +1,28 @@
+import { existsSync } from 'node:fs'
 import { mkdtemp, readFile, writeFile, rm, readdir, realpath } from 'node:fs/promises'
 import { tmpdir, homedir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 const exec = promisify(execFile)
+async function compileGlsl(cross, spv, stage) {
+  const vertex = stage === 'vert'
+  const direction = vertex ? 'out' : 'in'
+  const limits = { timeout: 15000, maxBuffer: 262144 }
+  // DXC names the ends of a varying out.var.NAME and in.var.NAME. GLSL ES
+  // 3.00 links them by name, so give each location the same name in both stages.
+  const reflection = await exec(cross, [spv, '--reflect'], limits)
+  const varyings = JSON.parse(reflection.stdout)[vertex ? 'outputs' : 'inputs'] ?? []
+  const args = [spv, '--es', '--version', '300']
+  // Remap D3D/WebGPU [0, w] clip depth into OpenGL [-w, w]. Keep Y up.
+  if (vertex) args.push('--fixup-clipspace')
+  for (const { location } of varyings) {
+    if (Number.isInteger(location))
+      args.push('--rename-interface-variable', direction, String(location), 'novaV' + location)
+  }
+  return (await exec(cross, args, limits)).stdout
+}
+
 // Scalarize model storage without loop transforms that produce WGSL pointer spills.
 const modelWGSLPasses = [
   'wrap-opkill',
@@ -67,6 +86,7 @@ export async function compile(
   source,
   {
     model = false,
+    webgl2 = false,
     sky = false,
     compute = false,
     computeEntry = 'CSMain',
@@ -80,20 +100,28 @@ export async function compile(
   if (typeof source !== 'string' || Buffer.byteLength(source) > maxSourceBytes)
     throw Error(`HLSL source is limited to ${maxSourceBytes / 1024} KiB`)
   if (/^\s*#\s*include/m.test(source)) throw Error('Online examples do not support #include')
+  if (webgl2 && compute) throw Error('WebGL 2 cannot compile compute shaders')
   let dxc = process.env.NOVA_DXC_EXECUTABLE || 'dxc'
-  if (!process.env.NOVA_DXC_EXECUTABLE && process.platform === 'darwin') {
-    const base = join(homedir(), 'VulkanSDK')
+  const base = join(homedir(), 'VulkanSDK')
+  if (!process.env.NOVA_DXC_EXECUTABLE && process.platform === 'darwin' && existsSync(base)) {
     const versions = (await readdir(base, { withFileTypes: true }))
       .filter((e) => e.isDirectory() && /^\d/.test(e.name))
       .map((e) => e.name)
       .sort((a, b) => b.localeCompare(a, undefined, { numeric: true }))
     if (versions.length) dxc = join(base, versions[0], 'macOS/bin/dxc')
   }
+  let cross = process.env.NOVA_SPIRV_CROSS_EXECUTABLE
+  if (webgl2 && !cross) {
+    const bin = process.env.VULKAN_SDK ? join(process.env.VULKAN_SDK, 'bin') : dirname(dxc)
+    const candidate = join(bin, process.platform === 'win32' ? 'spirv-cross.exe' : 'spirv-cross')
+    cross = existsSync(candidate) ? candidate : 'spirv-cross'
+  }
   const dir = await realpath(await mkdtemp(join(tmpdir(), 'nova-webgpu-')))
   try {
     const hlsl = join(dir, 'triangle.hlsl')
     await writeFile(hlsl, source)
     const result = { source }
+    if (webgl2) result.glsl = {}
     for (const [stage, entry, profile] of compute
       ? [['compute', computeEntry, 'cs_6_0']]
       : [
@@ -145,10 +173,13 @@ export async function compile(
         { cwd: dir, timeout: model ? 90000 : 15000, maxBuffer: 262144 },
       )
       result[stage] = await readFile(wgsl, 'utf8')
+      if (webgl2) result.glsl[stage] = await compileGlsl(cross, spv, stage)
     }
     return result
   } catch (e) {
-    throw Error([e.message, e.stderr].filter(Boolean).join("\n"))
+    if (e.code === 'ENOENT' && e.path === cross)
+      throw Error('Install spirv-cross or set NOVA_SPIRV_CROSS_EXECUTABLE to build WebGL 2 shaders')
+    throw Error([e.message, e.stderr].filter(Boolean).join('\n'))
   } finally {
     await rm(dir, { recursive: true, force: true })
   }

@@ -1,5 +1,5 @@
 <script setup>
-import { ref, onMounted, onBeforeUnmount } from 'vue'
+import { ref, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { withBase } from 'vitepress'
 import HlslEditor from './HlslEditor.vue'
 import { showTriangle } from '../../../web/examples/triangle.js'
@@ -9,6 +9,10 @@ const source = ref(''),
   message = ref('Initializing Nova Render Web…'),
   busy = ref(false),
   ready = ref(false),
+  backend = ref('auto'),
+  active = ref(''),
+  fallbackReason = ref(''),
+  canvasKey = ref(0),
   canvas = ref(null)
 const tab = ref('example'),
   previewVisible = ref(true)
@@ -17,7 +21,7 @@ let renderer,
   initial,
   disposed = false,
   switchingPreview = false
-async function run(reset = false) {
+async function run(reset = false, switchBackend = false) {
   if (busy.value || switchingPreview || !initial) return
   busy.value = true
   ready.value = false
@@ -29,13 +33,29 @@ async function run(reset = false) {
     const color = !reset && renderer ? renderer.getClearColor() : [0.025, 0.035, 0.055, 1]
     renderer?.dispose()
     renderer = undefined
+    active.value = ''
+    fallbackReason.value = ''
+    if (switchBackend) {
+      // A canvas cannot change its context type once it has been bound.
+      canvasKey.value++
+      await nextTick()
+      if (disposed) return
+    }
     const shader = source.value === initial.source ? initial : { source: source.value }
-    const next = await showTriangle(canvas.value, shader, color, withBase('/generated/'))
+    const next = await showTriangle(
+      canvas.value,
+      shader,
+      color,
+      withBase('/generated/'),
+      backend.value,
+    )
     if (disposed) {
       next.dispose()
       return
     }
     renderer = next
+    active.value = renderer.getBackend()
+    fallbackReason.value = renderer.getCapabilities().fallbackReason
     ready.value = true
     message.value = ''
   } catch (e) {
@@ -84,6 +104,16 @@ onBeforeUnmount(() => {
     <div class="toolbar">
       <strong>Nova triangle</strong>
       <div class="actions">
+        <select
+          v-model="backend"
+          aria-label="Graphics backend"
+          :disabled="busy || !initial"
+          @change="run(false, true)"
+        >
+          <option value="auto">Auto</option>
+          <option value="webgpu">WebGPU</option>
+          <option value="webgl2">WebGL 2</option>
+        </select>
         <button :disabled="busy || !initial" @click="run(false)">
           {{ busy ? 'Running…' : 'Run' }}</button
         ><button :disabled="busy || !initial" @click="run(true)">Reset</button
@@ -126,8 +156,20 @@ onBeforeUnmount(() => {
         :inert="!previewVisible"
       >
         <div class="output">
-          <span>Output</span
-          ><canvas ref="canvas" width="640" height="480" aria-label="WebGPU triangle preview" />
+          <span :data-backend="active" :title="fallbackReason"
+            >Output
+            <template v-if="active">
+              · {{ active === 'webgpu' ? 'WebGPU' : 'WebGL 2'
+              }}{{ fallbackReason ? ' (fallback)' : '' }}</template
+            >
+          </span>
+          <canvas
+            :key="canvasKey"
+            ref="canvas"
+            width="640"
+            height="480"
+            aria-label="Triangle preview"
+          />
         </div>
       </div>
     </div>

@@ -35,11 +35,41 @@ import { createModelView } from './ModelView.js'
 import { SceneData } from './SceneData.js'
 import { validateCamera, emptyModelData } from './ModelData.js'
 import { createOceanPass } from './OceanPass.js'
+import { copyClearColor, resizeCanvas, triangleStages, validateRenderScale } from './RendererCommon.js'
 export { attachOrbitControls, createOceanPass, createModelView, createModelPipelines }
-// Browser adapter. Native C++ backends and the web adapter share concepts, not binaries.
+// Bind the canvas only after adapter and device negotiation. Once a canvas
+// has a context, a different API needs a fresh canvas.
 export async function createRenderer({
   canvas, shaderDirectory = '/generated/', gpuTiming = false, powerPreference, deferredDisplay,
+  backend = 'auto',
 }) {
+  if (!['auto', 'webgpu', 'webgl2'].includes(backend))
+    throw Error('Invalid backend. Expected auto, webgpu or webgl2.')
+  if (!canvas?.getContext) throw Error('A canvas is required')
+  if (powerPreference !== undefined && !['high-performance', 'low-power'].includes(powerPreference))
+    throw Error('Invalid GPU power preference')
+  let gpuFailure
+  if (backend !== 'webgl2') {
+    let gpu
+    try {
+      gpu = await openWebGPU(canvas, gpuTiming, powerPreference)
+    } catch (error) {
+      if (backend === 'webgpu') throw error
+      gpuFailure = error
+    }
+    if (gpu) return new Renderer(canvas, gpu.device, gpu.context, shaderDirectory, gpuTiming, deferredDisplay)
+  }
+  const { createWebGL2Renderer } = await import('./WebGL2Renderer.js')
+  try {
+    return createWebGL2Renderer(canvas, powerPreference, gpuFailure?.message)
+  } catch (error) {
+    if (!gpuFailure) throw error
+    throw new AggregateError([gpuFailure, error],
+      `WebGPU initialization failed (${gpuFailure.message}). WebGL 2 initialization failed (${error.message}).`)
+  }
+}
+
+async function openWebGPU(canvas, gpuTiming, powerPreference) {
   if (!navigator.gpu)
     throw Error('WebGPU is unavailable. Use a supported browser over HTTPS or localhost.')
   const adapter = await navigator.gpu.requestAdapter(powerPreference ? { powerPreference } : undefined)
@@ -51,12 +81,14 @@ export async function createRenderer({
   for (const limit of ['maxBufferSize', 'maxStorageBufferBindingSize'])
     requiredLimits[limit] = Math.min(adapter.limits[limit], 512 * 1024 * 1024)
   const device = await adapter.requestDevice({ requiredLimits, requiredFeatures: gpuTiming && adapter.features.has('timestamp-query') ? ['timestamp-query'] : [] })
-  const context = canvas.getContext('webgpu')
-  if (!context) {
+  try {
+    const context = canvas.getContext('webgpu')
+    if (!context) throw Error('Cannot create a WebGPU canvas context')
+    return { device, context }
+  } catch (error) {
     device.destroy()
-    throw Error('Cannot create a WebGPU canvas context')
+    throw error
   }
-  return new Renderer(canvas, device, context, shaderDirectory, gpuTiming, deferredDisplay)
 }
 class Renderer {
   #canvas
@@ -817,10 +849,15 @@ class Renderer {
       this.#parameterPanel?.refresh()
     })
   }
+  getBackend() {
+    return 'webgpu'
+  }
   getCapabilities() {
     this.#check()
+    const backend = { backend: this.getBackend(), fallbackReason: '', models: true, ocean: true }
     if (this.#hasAlpha())
       return {
+        ...backend,
         rayTracing: false,
         pathTracing: false,
         softwareRayTracing: false,
@@ -830,6 +867,7 @@ class Renderer {
       }
     if (this.#model?.skinned)
       return {
+        ...backend,
         rayTracing: false,
         pathTracing: false,
         softwareRayTracing: false,
@@ -838,6 +876,7 @@ class Renderer {
         reason: 'Animated models currently use raster rendering',
       }
     return {
+      ...backend,
       rayTracing: this.#device.limits.maxStorageBuffersPerShaderStage >= 8,
       pathTracing: this.#device.limits.maxStorageBuffersPerShaderStage >= 8,
       softwareRayTracing: true,
@@ -1277,8 +1316,7 @@ class Renderer {
   }
   setRenderScale(scale) {
     this.#check()
-    if (!Number.isFinite(scale) || scale <= 0 || scale > 1)
-      throw Error('Render scale must be greater than 0 and at most 1')
+    validateRenderScale(scale)
     if (this.#renderScale === scale) return
     this.#renderScale = scale
     this.#resetAA()
@@ -1437,20 +1475,9 @@ class Renderer {
     this.#orbitControls = undefined
     this.#viewOrbit = undefined
   }
-  async setShader({ source, vert, frag }) {
+  async setShader(shader) {
     this.#check()
-    // Generated packages carry source + WGSL. Edited HLSL is compiled locally.
-    if (!vert || !frag) {
-      const response = await fetch('/__nova/compile', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ source }),
-      })
-      const data = await response.json()
-      if (!response.ok) throw Error(data.error || 'HLSL compilation failed')
-      vert = data.vert
-      frag = data.frag
-    }
+    const { vert, frag } = await triangleStages(shader, this.getBackend())
     this.#check()
     const device = this.#device
     device.pushErrorScope('validation')
@@ -1499,14 +1526,8 @@ class Renderer {
   }
   setClearColor(color) {
     this.#check()
-    if (
-      !Array.isArray(color) ||
-      color.length !== 4 ||
-      !color.every((v) => Number.isFinite(v) && v >= 0 && v <= 1)
-    )
-      throw Error('Clear color requires four numbers in [0,1]')
+    this.#clear = copyClearColor(color)
     this.#resetAA()
-    this.#clear = [...color]
     this.#parameterPanel?.refresh()
   }
   drawFrame(onSubmitted, { overlap = false } = {}) {
@@ -1523,19 +1544,9 @@ class Renderer {
     this.#model?.setRasterSettings(this.#fogSettings, this.#shadowSettings, this.#lights,
       this.#viewportGrid, this.#clear)
     if (!this.#pipeline && !this.#model && !this.#ocean.enabled) throw Error('Call setShader, loadModel or enable the ocean first')
-    const rect = this.#canvas.getBoundingClientRect()
-    if (!rect.width || !rect.height) return 'skipped'
-    const ratio = (window.devicePixelRatio || 1) * this.#renderScale
-    const width = Math.min(
-      this.#device.limits.maxTextureDimension2D,
-      Math.max(1, Math.round(rect.width * ratio)),
-    )
-    const height = Math.min(
-      this.#device.limits.maxTextureDimension2D,
-      Math.max(1, Math.round(rect.height * ratio)),
-    )
-    if (this.#canvas.width !== width) this.#canvas.width = width
-    if (this.#canvas.height !== height) this.#canvas.height = height
+    const size = resizeCanvas(this.#canvas, this.#renderScale, this.#device.limits.maxTextureDimension2D)
+    if (!size) return 'skipped'
+    const { width, height } = size
     if (!this.#configured) {
       this.#outputContext.configure({
         device: this.#device,

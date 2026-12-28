@@ -1,5 +1,5 @@
 # Triangle
 
-Draw the built-in triangle with the encapsulated Nova API. Change clear color in the viewport panel; source tabs show the C++ and actual JavaScript example. Published shaders are precompiled; edit HLSL in the local dev server.
+Choose Auto, WebGPU or WebGL 2 and check the active backend above the canvas. Both paths use the same HLSL. Edit it on the local development server.
 
 <ClientOnly><ShaderPlayground /></ClientOnly>

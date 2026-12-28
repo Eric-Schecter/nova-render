@@ -19,10 +19,14 @@ await renderer.drawFrame()
 Serve `public/` with your application. For subpath deployments, pass the actual asset
 base URL through `shaderDirectory` (include a trailing slash). The asset-copy command
 only copies package-owned files and does not remove unrelated files in the destination.
-All renderer factories use the same public API as the examples. Assets include WGSL
-and SMAA tables; no DXC, SPIRV-Cross, shader server or runtime npm dependencies are needed.
-This package uses JavaScript and WebGPU, without WASM. Use HTTPS or localhost and a
-WebGPU-capable browser/device. Models and HDR environment assets are application-owned.
+Assets include WGSL, the triangle's GLSL ES 3.00 stages and SMAA tables. Static
+deployments need no DXC, SPIRV-Cross, shader server, WASM or runtime npm dependencies.
+
+The triangle defaults to `backend: 'auto'` and falls back to WebGL 2 if WebGPU
+initialization fails. Inspect `renderer.getBackend()` and
+`renderer.getCapabilities().fallbackReason`. Use `backend: 'webgpu'` over HTTPS or
+localhost for models and ocean. To test the triangle on WebGL 2 directly, use
+`backend: 'webgl2'`. Applications provide their own models and HDR environments.
 
 The full Web SDK prepares large GLBs in a module worker. `setScene` also builds
 picking and shadow data there. Keep `GeometryWorker.js` with the other source
@@ -32,7 +36,7 @@ core package omits the file importer and its worker.
 
 Only precompiled shader loading works without a shader server: passing HLSL-only to
 `setShader()` still requires a separately configured compilation service. Production
-apps should pass the packaged `vert`/`frag` shader object or use the built-in view factories.
+apps should pass the complete packaged shader object or use the built-in view factories.
 
 No public distribution license has been assigned (`UNLICENSED`). Third-party notices
 are in `licenses/`. The generated package is private to prevent accidental publishing.

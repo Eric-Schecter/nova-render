@@ -22,7 +22,8 @@ export default function shaderCompiler() {
             body += chunk
             if (Buffer.byteLength(body) > 70000) throw Error('Request too large')
           }
-          send(200, await compile(JSON.parse(body).source))
+          const { source, backend } = JSON.parse(body)
+          send(200, await compile(source, { webgl2: backend === 'webgl2' }))
         } catch (e) {
           send(400, { error: e.message })
         } finally {

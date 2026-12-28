@@ -14,7 +14,7 @@ try {
     throw Error('Missing public API example')
   if (!(await code.evaluate((e) => e.readOnly))) throw Error('Source view should be read-only')
   const before = await page.locator('canvas').screenshot()
-  await page.getByRole('combobox').selectOption('light')
+  await page.getByRole('combobox', { name: 'Clear color' }).selectOption('light')
   await page.waitForFunction(
     () => document.querySelector('[aria-label="Clear color"]').value === 'light',
   )

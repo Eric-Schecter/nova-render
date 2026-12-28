@@ -1,6 +1,6 @@
 # Nova Render
 
-A cross-platform C++17 and WebGPU rendering library with shared HLSL shaders.
+A cross-platform C++17 and web rendering library with shared HLSL shaders.
 
 [Documentation & live examples](https://eric-schecter.github.io/nova-render/)
 
@@ -13,7 +13,8 @@ Checked items are implemented; unchecked items are not yet supported.
 - [x] Linux — Vulkan
 - [x] Web — WebGPU, without WASM
 - [ ] iOS / Android
-- [ ] WebGL backend
+- [x] WebGL 2 fallback for the triangle in source builds
+- [ ] WebGL 2 models and ocean
 
 Release **0.10.30** provides C++ SDKs for macOS ARM64, iOS devices, iOS Simulator and Android ARM64, plus a WebGPU npm package. The [Windows x64 SDK 0.10.1](https://github.com/Eric-Schecter/nova-render/releases/tag/v0.10.1) was validated with DirectX 12 and Vulkan.
 
@@ -98,7 +99,9 @@ await renderer.setShader(shader)
 await renderer.drawFrame()
 ```
 
-Package users need a WebGPU-capable browser and HTTPS or localhost, but no shader compilation service. To build the web examples or package from source, use Node.js 22+ and the DXC-based shader toolchain. Documentation builds also use Python 3 to cache and verify the 206 MB reference archive; browsers load only the selected scene:
+The linked release requires WebGPU over HTTPS or localhost. The current source build adds [automatic WebGL 2 fallback](docs/api/web.md#browser-backends) for the triangle. Models and ocean still require WebGPU.
+
+Building from source requires Node.js 22+, DXC and SPIRV-Cross. Documentation builds also use Python 3 to cache and verify the 206 MB reference archive; browsers load only the selected scene:
 
 ```sh
 npm ci

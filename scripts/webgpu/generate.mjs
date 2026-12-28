@@ -3,10 +3,7 @@ import { compile as compileShader, readMaterialShader } from './compiler.mjs'
 // Repository kernels are larger than editable snippets; HTTP compilation keeps its 64 KiB limit.
 const compile = (source, options = {}) =>
   compileShader(source, { ...options, maxSourceBytes: 262144 })
-const result = await compile(await readFile('render/shaders/triangle.hlsl', 'utf8'))
-await mkdir('docs/public/generated', { recursive: true })
-await writeFile('docs/public/generated/triangle.json', JSON.stringify(result))
-console.log('HLSL → SPIR-V → WGSL generated')
+await import('./generate-triangle.mjs')
 
 const modelSource = await readMaterialShader('model')
 const disableSheen = '#define NOVA_DISABLE_SHEEN 1\n'

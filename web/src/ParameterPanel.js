@@ -80,9 +80,9 @@ export function attachParameterPanel(
   panel.append(toggle, body)
   wrapper.append(panel)
   const events = new AbortController(),
-    initialCamera = adapter.getCamera(),
-    initialLight = adapter.getLight(),
-    initialEnvironment = adapter.getEnvironment()
+    initialCamera = adapter.getCamera?.(),
+    initialLight = adapter.getLight?.(),
+    initialEnvironment = adapter.getEnvironment?.()
   let disposed = false,
     frame = 0,
     mode = '',
@@ -842,7 +842,7 @@ export function attachParameterPanel(
         reset(renderer, 'Reset accumulation', () => adapter.resetAccumulation())
       }
     }
-    const clips = adapter.getAnimations()
+    const clips = adapter.getAnimations?.() || []
     if (clips.length) {
       const animation = group('Animation'),
         label = document.createElement('label'),
@@ -1024,23 +1024,25 @@ export function attachParameterPanel(
       mode = signature
       build(current)
     }
-    const camera = adapter.getCamera(),
-      light = adapter.getLight(),
-      lightAngles = angles(light.direction)
-    const environment = adapter.getEnvironment()
+    // A clear-color-only preview has no model, light or environment controls.
+    const environment = adapter.getEnvironment?.()
+    const assets = adapter.getAssets?.()
     const values = {
-      rotation: environment.rotation,
-      environmentIntensity: environment.intensity,
-      backgroundIntensity: environment.backgroundIntensity,
-      ...camera,
-      ...adapter.getPathTracing(),
-      ...lightAngles,
-      R: light.color[0],
-      G: light.color[1],
-      B: light.color[2],
-      intensity: light.intensity,
+      rotation: environment?.rotation,
+      environmentIntensity: environment?.intensity,
+      backgroundIntensity: environment?.backgroundIntensity,
+      ...adapter.getCamera?.(),
+      ...adapter.getPathTracing?.(),
     }
-    const assets = adapter.getAssets()
+    if (current.lighting) {
+      const light = adapter.getLight()
+      Object.assign(values, angles(light.direction), {
+        R: light.color[0],
+        G: light.color[1],
+        B: light.color[2],
+        intensity: light.intensity,
+      })
+    }
     for (const [key, field] of fields) {
       if (key.startsWith('hybrid_')) {
         const name = key.slice(7),

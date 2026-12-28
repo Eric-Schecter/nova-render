@@ -58,10 +58,12 @@ export function instrumentRenderer(renderer, canvas) {
     lastFinished = -Infinity,
     disposed = false,
     continuous = true
-  const setContinuous = renderer.setContinuousRendering.bind(renderer)
-  renderer.setContinuousRendering = (value = true) => {
-    setContinuous(value)
-    continuous = value
+  if (renderer.setContinuousRendering) {
+    const setContinuous = renderer.setContinuousRendering.bind(renderer)
+    renderer.setContinuousRendering = (value = true) => {
+      setContinuous(value)
+      continuous = value
+    }
   }
   const visible = () => {
     const r = canvas.getBoundingClientRect()
@@ -75,11 +77,11 @@ export function instrumentRenderer(renderer, canvas) {
     )
   }
   renderer.getPerformanceStats = () => {
-    const animation = renderer.getAnimationState(),
+    const animation = renderer.getAnimationState?.(),
       ray = renderer.getRenderMode() === 'ray-tracing'
     const active =
       pending > 0 ||
-      (continuous && (ray || (renderer.getAnimations().length > 0 && animation?.playing))) ||
+      (continuous && (ray || (renderer.getAnimations?.().length > 0 && animation?.playing))) ||
       (meter.snapshot('rendering').frameCount > 1 && performance.now() - lastFinished < 200)
     return {
       ...meter.snapshot(
@@ -89,7 +91,7 @@ export function instrumentRenderer(renderer, canvas) {
         renderer.getRenderMode() === 'hybrid'
           ? renderer.getHybridHistoryFrames()
           : renderer.getRenderMode() !== 'ray-tracing'
-            ? renderer.getAntiAliasingHistoryFrames()
+            ? (renderer.getAntiAliasingHistoryFrames?.() ?? 0)
             : renderer.getAccumulatedSamples(),
     }
   }
@@ -101,7 +103,7 @@ export function instrumentRenderer(renderer, canvas) {
       const result = await draw()
       if (result === 'rendered' && !disposed) {
         const ray = renderer.getRenderMode() === 'ray-tracing',
-          settings = renderer.getRayTracing(),
+          settings = ray && renderer.getRayTracing(),
           aa = renderer.getAntiAliasing(),
           scale = ray ? settings.resolutionScale : aa.method === 'ssaa' ? 2 : 1
         meter.record(start, {
