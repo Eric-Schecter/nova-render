@@ -1,17 +1,7 @@
-import { cameraBasis } from './Camera.js'
-import { defaultDirectionalLight, copyDirectionalLight } from './Lighting.js'
-import { defaultEnvironment } from './EnvironmentData.js'
-import { oceanGrid, oceanQuality, oceanDetail } from './OceanGeometry.js'
-import {
-  defaultOceanSettings,
-  copyOceanSettings,
-  buildOceanWaves,
-  translateOceanWaves,
-  sampleOceanAt,
-  sampleOceanBatchAt,
-} from './OceanWaves.js'
+import { oceanGrid, oceanDetail } from './OceanGeometry.js'
+import { OceanSurface, decodeOceanSamples, frameBytes, oceanCapabilities } from './OceanSurface.js'
+export { oceanCapabilities }
 
-const frameBytes = 33 * 16
 const cache = new WeakMap()
 function shaders(device, directory) {
   const url = directory.replace(/\/?$/, '/') + 'ocean.json'
@@ -33,26 +23,6 @@ function shaders(device, directory) {
   return entries.get(url)
 }
 
-export function oceanCapabilities() {
-  return {
-    supported: true,
-    backend: 'webgpu',
-    quality: Object.keys(oceanQuality),
-    maxWaves: 8,
-    modes: ['raster', 'hybrid'],
-    displacement: 'gerstner',
-    directionalShadows: true,
-    environment: true,
-    reflections: 'environment',
-    depthFormats: ['depth32float', 'depth24plus'],
-    sampleCounts: [1, 4],
-    gpuQueries: true,
-    underwater: false,
-    refraction: false,
-    screenSpaceReflections: false,
-    wakes: false,
-  }
-}
 function upload(device, data, usage, label) {
   const buffer = device.createBuffer({
     label,
@@ -65,41 +35,10 @@ function upload(device, data, usage, label) {
 function module(device, code, label) {
   return device.createShaderModule({ code, label: 'Ocean ' + label })
 }
-const unit = (a) => a.map((x) => x / Math.hypot(...a))
-const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-function projection(c, forward, L, level, size) {
-  // Sun-aligned orthographic box, snapped in light space for stable penumbrae.
-  const r = Math.max(38, Math.min(240, Math.abs(c.position[1] - level) * 2.2 + 30))
-  const [x, y, z] = L,
-    right = unit(Math.abs(y) > 0.99 ? [0, z, -y] : [z, 0, -x])
-  const up = [y * right[2] - z * right[1], z * right[0] - x * right[2], x * right[1] - y * right[0]]
-  const focus = [
-    c.position[0] + forward[0] * r * 0.59,
-    level,
-    c.position[2] + forward[2] * r * 0.59,
-  ]
-  const step = (2 * r) / size
-  const rows = [right, up, L].map((v, j) => {
-    const scale = j === 2 ? -0.25 / r : 1 / r
-    const center = dot(focus, v)
-    return [
-      ...v.map((n) => n * scale),
-      (j === 2 ? 0.5 : 0) - scale * (j === 2 ? center : Math.round(center / step) * step),
-    ]
-  })
-  const matrix = new Float32Array(16)
-  for (let j = 0; j < 3; ++j) for (let k = 0; k < 4; ++k) matrix[k * 4 + j] = rows[j][k]
-  matrix[15] = 1
-  for (const row of rows) row[3] += dot(row, c.position)
-  return { matrix, rows, r }
-}
-
 // Owns only water resources. No canvas, adapter request, command submission or
 // present is needed when inserted into a caller's frame.
 export function createOceanPass(device, { shaderDirectory = '/generated/' } = {}) {
-  let settings = defaultOceanSettings(),
-    time = 0,
-    waves = buildOceanWaves(settings, 0)
+  const surface = new OceanSurface()
   let disposed = false,
     gpu,
     grid,
@@ -192,21 +131,8 @@ export function createOceanPass(device, { shaderDirectory = '/generated/' } = {}
   async function prepare(frame) {
     check()
     pendingFrame = null
-    if (!settings.enabled) return
-    const {
-      color,
-      depth,
-      resolveTarget,
-      model,
-      environmentTexture,
-      environment = defaultEnvironment(),
-      hdr = true,
-      sky = true,
-      shadows = {},
-    } = frame
-    const { c, right, up, forward } = cameraBasis(frame.camera)
-    const light = copyDirectionalLight(frame.light ?? defaultDirectionalLight())
-    const L = unit(light.direction)
+    if (!surface.settings.enabled) return
+    const { color, depth, resolveTarget, model, environmentTexture, sky = true } = frame
     const { width, height, sampleCount: count } = color
     if (
       ![1, 4].includes(count) ||
@@ -251,17 +177,18 @@ export function createOceanPass(device, { shaderDirectory = '/generated/' } = {}
       )
     const code = await getCode()
     check()
-    if (!settings.enabled) return
+    if (!surface.settings.enabled) return
     gpu ??= allocate()
     const inputs = model?.oceanInputs()
     const env = environmentTexture ?? inputs?.environment
-    const receiveShadows = settings.receiveShadows ?? shadows.enabled
-    const caster =
-      receiveShadows &&
-      frame.light?.castShadow !== false &&
-      light.intensity > 0 &&
-      L[1] > 0.001 &&
-      inputs?.caster
+    const {
+      uniform,
+      matrix,
+      extent,
+      size,
+      caster: casts,
+    } = surface.frame(frame, viewport, env?.mipLevelCount, !!inputs?.caster)
+    const caster = casts && inputs.caster
     const drawSky = sky && !inputs?.environment
     const copy =
       count === 1 && depth.format === 'depth32float' && depth.usage & GPUTextureUsage.COPY_SRC
@@ -275,7 +202,7 @@ export function createOceanPass(device, { shaderDirectory = '/generated/' } = {}
         targets: [{ format: color.format }],
       },
     })
-    const surface = (name, background) =>
+    const surfacePipeline = (name, background) =>
       pipeline([name, count, color.format, depth.format].join('/'), () => ({
         label: name,
         layout: gpu.plan,
@@ -299,8 +226,8 @@ export function createOceanPass(device, { shaderDirectory = '/generated/' } = {}
         },
       }))
     const [water, skyPipeline, casterPipeline, depthPipeline] = await Promise.all([
-      surface('Ocean', false),
-      drawSky && surface('OceanSky', true),
+      surfacePipeline('Ocean', false),
+      drawSky && surfacePipeline('OceanSky', true),
       caster &&
         pipeline('caster', () => ({
           label: 'Ocean caster',
@@ -340,18 +267,8 @@ export function createOceanPass(device, { shaderDirectory = '/generated/' } = {}
         }),
     ])
     check()
-    if (!settings.enabled || !gpu) return
-    const s = settings
-    const half =
-      c.projection === 'orthographic'
-        ? c.orthographicHeight / 2
-        : Math.tan((c.verticalFov * Math.PI) / 360)
-    const tanX = (half * viewport.width) / viewport.height
-    const frustumRadius =
-      c.projection === 'orthographic'
-        ? Math.hypot(c.farPlane, tanX, half)
-        : c.farPlane * Math.hypot(1, tanX, half)
-    const extent = Math.max(64, 2 ** Math.ceil(Math.log2(frustumRadius + 1)))
+    if (!surface.settings.enabled || !gpu) return
+    const s = surface.settings
     if (grid?.quality !== s.quality || grid.extent !== extent) {
       grid?.vertices.destroy()
       grid?.indices.destroy()
@@ -364,7 +281,6 @@ export function createOceanPass(device, { shaderDirectory = '/generated/' } = {}
         indices: upload(device, indices, GPUBufferUsage.INDEX, 'Ocean indices'),
       }
     }
-    const size = oceanQuality[s.quality][2]
     if (shadow && (!caster || shadow.width !== size)) {
       shadow.destroy()
       shadow = null
@@ -396,65 +312,11 @@ export function createOceanPass(device, { shaderDirectory = '/generated/' } = {}
           GPUTextureUsage.TEXTURE_BINDING |
           (copy ? GPUTextureUsage.COPY_DST : GPUTextureUsage.RENDER_ATTACHMENT),
       })
-    const { matrix, rows, r } = projection(c, forward, L, s.seaLevel, size)
     if (caster) {
       const scene = caster.uniform.slice()
       scene.set(matrix)
       device.queue.writeBuffer(gpu.casterUniform, 0, scene)
     }
-    const angle = ((environment.rotation ?? 0) * Math.PI) / 180
-    // Scale foam down for small models. Reduce the three UV origins independently
-    // so detail remains world-locked even after sailing far from the origin.
-    const scale = Math.max(0.05, Math.min(1, s.waveLength / 12))
-    const [wx, wz] = s.windDirection
-    const u = ((wx * c.position[0] + wz * c.position[2]) * 0.071) / scale
-    const v = ((wx * c.position[2] - wz * c.position[0]) * 0.071) / scale
-    const t = (time * s.waveSpeed) % 1000
-    const uniform = new Float32Array(frameBytes / 4)
-    uniform.set(translateOceanWaves(waves, c.position[0], c.position[2]))
-    uniform.set(
-      [
-        ...right,
-        tanX,
-        ...up,
-        half,
-        ...forward,
-        s.seaLevel - c.position[1],
-        c.nearPlane,
-        c.farPlane,
-        +(c.projection === 'orthographic'),
-        c.exposure,
-        ...L,
-        light.intensity,
-        ...light.color,
-        (shadows.bias ?? 0.002) / (4 * r),
-        ...s.deepColor,
-        +s.reflections,
-        ...s.shallowColor,
-        +s.sunGlitter,
-        ...s.absorption,
-        caster ? Math.max(0.01, shadows.softness ?? 1) / size : 0,
-        ...s.fogColor,
-        +hdr,
-        ...s.windDirection,
-        scale,
-        Math.min(0.6, Math.sqrt(s.windSpeed) * 0.078),
-        Math.sin(angle),
-        Math.cos(angle),
-        env ? (environment.intensity ?? 1) : -1,
-        env ? env.mipLevelCount - 1 : 0,
-        (v * 5.07 + t * 0.016) % 1,
-        (u * 5.07 - t * 0.067) % 1,
-        +s.foam,
-        0.00145,
-        ...rows.flat(),
-        (u - 0.031 * t) % 1,
-        (v + 0.008 * t) % 1,
-        ((0.79 * u + 0.61 * v) * 2.37 - t * 0.05) % 1,
-        ((0.79 * v - 0.61 * u) * 2.37 - t * 0.027) % 1,
-      ],
-      64,
-    )
     device.queue.writeBuffer(gpu.constants, 0, uniform)
     const bindings = [
       { buffer: gpu.constants },
@@ -485,7 +347,7 @@ export function createOceanPass(device, { shaderDirectory = '/generated/' } = {}
   }
   function encode(encoder, timestamp = () => undefined) {
     check()
-    if (!settings.enabled) return
+    if (!surface.settings.enabled) return
     if (!pendingFrame) throw Error('Call await ocean.prepare(frame) before encoding')
     const {
       water,
@@ -577,26 +439,15 @@ export function createOceanPass(device, { shaderDirectory = '/generated/' } = {}
   }
   async function sampleOceanGPU(positions) {
     check()
-    if (
-      !Array.isArray(positions) ||
-      positions.some((p) => p?.length !== 2 || !Number.isFinite(p[0]) || !Number.isFinite(p[1]))
-    )
-      throw Error('Expected finite [x,z] positions')
-    if (!positions.length) return []
-    if (
-      positions.length >
+    const query = surface.query(
+      positions,
       Math.min(
         device.limits.maxStorageBufferBindingSize / 48,
         device.limits.maxComputeWorkgroupsPerDimension * 64,
-      )
+      ),
     )
-      throw Error('Ocean sample batch exceeds device limits')
-    const args = new Float32Array(frameBytes / 4)
-    // Match the camera-relative vertex path for a vessel far from the origin.
-    const [x, z] = positions[0]
-    args.set(translateOceanWaves(waves, x, z))
-    args.set([positions.length, settings.seaLevel], 64)
-    const points = Float32Array.from(positions.flatMap((p) => [p[0] - x, p[1] - z]))
+    if (!query) return []
+    const { args, points, count } = query
     const code = await getCode()
     check()
     const pipeline = await (queryPipeline ??= device.createComputePipelineAsync({
@@ -604,7 +455,7 @@ export function createOceanPass(device, { shaderDirectory = '/generated/' } = {}
       compute: { module: module(device, code.query, 'query'), entryPoint: 'OceanQueryCS' },
     }))
     check()
-    const size = positions.length * 48
+    const size = count * 48
     const uniforms = upload(device, args, GPUBufferUsage.UNIFORM, 'Ocean probe settings')
     const input = upload(device, points, GPUBufferUsage.STORAGE, 'Ocean probe positions')
     const output = device.createBuffer({
@@ -629,16 +480,13 @@ export function createOceanPass(device, { shaderDirectory = '/generated/' } = {}
           })),
         }),
       )
-      pass.dispatchWorkgroups(Math.ceil(positions.length / 64))
+      pass.dispatchWorkgroups(Math.ceil(count / 64))
       pass.end()
       encoder.copyBufferToBuffer(output, 0, read, 0, size)
       device.queue.submit([encoder.finish()])
       await read.mapAsync(GPUMapMode.READ)
       const data = new Float32Array(read.getMappedRange())
-      return positions.map((_, i) => {
-        const vec = (k) => Array.from(data.subarray(12 * i + k, 12 * i + k + 3))
-        return { height: data[12 * i + 3], normal: vec(4), velocity: vec(8), displacement: vec(0) }
-      })
+      return decodeOceanSamples(data)
     } finally {
       for (const b of [uniforms, input, output, read]) b.destroy()
     }
@@ -646,31 +494,28 @@ export function createOceanPass(device, { shaderDirectory = '/generated/' } = {}
   return {
     setOcean(value) {
       check()
-      const next = copyOceanSettings(value, settings)
-      waves = buildOceanWaves(next, time)
-      settings = next
-      if (!next.enabled) release()
+      surface.setOcean(value)
+      if (!surface.settings.enabled) release()
     },
     setOceanTime(value) {
       check()
-      waves = buildOceanWaves(settings, value)
-      time = value
+      surface.setOceanTime(value)
     },
     get enabled() {
-      return settings.enabled
+      return surface.settings.enabled
     },
     getOceanSettings() {
       check()
-      return structuredClone(settings)
+      return structuredClone(surface.settings)
     },
     getOceanCapabilities: oceanCapabilities,
     sampleOcean(x, z) {
       check()
-      return sampleOceanAt(waves, settings.seaLevel, x, z)
+      return surface.sampleOcean(x, z)
     },
     sampleOceanBatch(positions) {
       check()
-      return sampleOceanBatchAt(waves, settings.seaLevel, positions)
+      return surface.sampleOceanBatch(positions)
     },
     sampleOceanGPU,
     prepare,

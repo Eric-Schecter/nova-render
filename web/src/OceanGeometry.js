@@ -37,7 +37,7 @@ export function oceanGrid(quality, extent) {
 
 // Periodic noise derivatives and foam breakup in one mip-filtered texture.
 // The vertex spectrum controls the actual surface queried by buoyancy.
-export function oceanDetail(device) {
+export function* oceanMipmaps() {
   const size = 256
   let state = 71127
   const h = new Float32Array(size * size),
@@ -76,15 +76,8 @@ export function oceanDetail(device) {
       data[i * 4 + 2] = 127.5 + 97 * h[i] - 190 * clouds[i]
       data[i * 4 + 3] = 127.5 + 195 * clouds[i]
     }
-  const texture = device.createTexture({
-    label: 'Ocean ripple normals and foam',
-    size: [size, size],
-    format: 'rgba8unorm',
-    mipLevelCount: 9,
-    usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
-  })
   for (let n = size, mipLevel = 0; n; n >>= 1, mipLevel++) {
-    device.queue.writeTexture({ texture, mipLevel }, data, { bytesPerRow: n * 4 }, [n, n])
+    yield { size: n, mipLevel, data: new Uint8Array(data.buffer) }
     if (n === 1) break
     const next = new Uint8ClampedArray(n * n)
     for (let y = 0; y < n / 2; ++y)
@@ -96,5 +89,17 @@ export function oceanDetail(device) {
         }
     data = next
   }
+}
+
+export function oceanDetail(device) {
+  const texture = device.createTexture({
+    label: 'Ocean ripple normals and foam',
+    size: [256, 256],
+    format: 'rgba8unorm',
+    mipLevelCount: 9,
+    usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
+  })
+  for (const { size, mipLevel, data } of oceanMipmaps())
+    device.queue.writeTexture({ texture, mipLevel }, data, { bytesPerRow: size * 4 }, [size, size])
   return texture
 }

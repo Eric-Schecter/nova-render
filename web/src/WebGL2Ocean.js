@@ -1,0 +1,252 @@
+import { oceanGrid, oceanMipmaps } from './OceanGeometry.js'
+import { frameBytes, decodeOceanSamples } from './OceanSurface.js'
+import { link, resources } from './WebGL2Program.js'
+
+// The caster and opaque snapshot are regular depth textures. The comparison
+// sampler uses hardware PCF, the other one is read with HLSL Texture2D.Load.
+function depthTarget(gl, own, width, height, compare = false) {
+  const fbo = own('Framebuffer')
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fbo)
+  const texture = own('Texture')
+  const target = gl.TEXTURE_2D
+  gl.bindTexture(target, texture)
+  gl.texStorage2D(target, 1, gl.DEPTH_COMPONENT32F, width, height)
+  gl.texParameteri(target, gl.TEXTURE_MIN_FILTER, compare ? gl.LINEAR : gl.NEAREST)
+  gl.texParameteri(target, gl.TEXTURE_MAG_FILTER, compare ? gl.LINEAR : gl.NEAREST)
+  gl.texParameteri(target, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
+  gl.texParameteri(target, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
+  if (compare) gl.texParameteri(target, gl.TEXTURE_COMPARE_MODE, gl.COMPARE_REF_TO_TEXTURE)
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, target, texture, 0)
+  gl.drawBuffers([gl.NONE])
+  gl.readBuffer(gl.NONE)
+  checkTarget(gl)
+  return { fbo, texture }
+}
+
+function checkTarget(gl) {
+  if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE)
+    throw Error('Incomplete WebGL 2 ocean framebuffer')
+}
+
+function sceneTargets(gl, width, height) {
+  return resources(gl, (own) => {
+    const snapshot = depthTarget(gl, own, width, height)
+    const fbo = own('Framebuffer')
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo)
+    for (const [point, format] of [
+      [gl.COLOR_ATTACHMENT0, gl.RGBA8],
+      [gl.DEPTH_ATTACHMENT, gl.DEPTH_COMPONENT32F],
+    ]) {
+      const rb = own('Renderbuffer')
+      gl.bindRenderbuffer(gl.RENDERBUFFER, rb)
+      gl.renderbufferStorage(gl.RENDERBUFFER, format, width, height)
+      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, point, gl.RENDERBUFFER, rb)
+    }
+    checkTarget(gl)
+    return { width, height, fbo, snapshot }
+  })
+}
+
+function rings(gl, quality, extent) {
+  const { vertices, indices } = oceanGrid(quality, extent)
+  return resources(gl, (own) => {
+    const vao = own('VertexArray')
+    gl.bindVertexArray(vao)
+    gl.bindBuffer(gl.ARRAY_BUFFER, own('Buffer'))
+    gl.bufferData(gl.ARRAY_BUFFER, vertices, gl.STATIC_DRAW)
+    gl.enableVertexAttribArray(0)
+    gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 12, 0)
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, own('Buffer'))
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indices, gl.STATIC_DRAW)
+    return { vao, quality, extent, count: indices.length }
+  })
+}
+
+function oceanProgram(gl, own, stages, feedback) {
+  const program = own('Program', link(gl, stages, feedback))
+  const block = gl.getUniformBlockIndex(program, 'type_OceanFrame')
+  if (
+    block === gl.INVALID_INDEX ||
+    gl.getActiveUniformBlockParameter(program, block, gl.UNIFORM_BLOCK_DATA_SIZE) !== frameBytes
+  )
+    throw Error('Unexpected WebGL 2 ocean uniform layout')
+  gl.uniformBlockBinding(program, block, 0)
+  const names = ['opaqueDepth', 'microWaves', 'oceanEnvironment', 'casterMap']
+  gl.useProgram(program)
+  try {
+    const count = gl.getProgramParameter(program, gl.ACTIVE_UNIFORMS)
+    for (let i = 0; i < count; i++) {
+      const { name, type } = gl.getActiveUniform(program, i)
+      if (![gl.SAMPLER_2D, gl.SAMPLER_CUBE, gl.SAMPLER_2D_SHADOW].includes(type)) continue
+      const unit = names.findIndex((n) => name.includes(n))
+      if (unit < 0) throw Error('Unknown ocean sampler: ' + name)
+      gl.uniform1i(gl.getUniformLocation(program, name), unit)
+    }
+  } finally {
+    gl.useProgram(null)
+  }
+  return program
+}
+
+export function createWebGL2OceanPass(gl, shaders) {
+  const gpu = resources(gl, (own) => {
+    const water = oceanProgram(gl, own, shaders.water)
+    const sky = oceanProgram(gl, own, shaders.sky)
+    const constants = own('Buffer')
+    gl.bindBuffer(gl.UNIFORM_BUFFER, constants)
+    gl.bufferData(gl.UNIFORM_BUFFER, frameBytes, gl.DYNAMIC_DRAW)
+    const detail = own('Texture')
+    gl.bindTexture(gl.TEXTURE_2D, detail)
+    for (const { size, mipLevel, data } of oceanMipmaps())
+      gl.texImage2D(
+        gl.TEXTURE_2D,
+        mipLevel,
+        gl.RGBA8,
+        size,
+        size,
+        0,
+        gl.RGBA,
+        gl.UNSIGNED_BYTE,
+        data,
+      )
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR)
+    // Even a branch that doesn't sample its texture needs a complete GL binding.
+    const blankCube = own('Texture')
+    gl.bindTexture(gl.TEXTURE_CUBE_MAP, blankCube)
+    gl.texStorage2D(gl.TEXTURE_CUBE_MAP, 1, gl.RGBA8, 1, 1)
+    return { water, sky, constants, detail, blankCube }
+  })
+  let scene, grid, shadow
+  function draw(surface, frame, drawOpaque, drawCaster) {
+    const { width, height, viewport: v, clear, cube, mipCount } = frame
+    const { quality } = surface.settings
+    const { uniform, matrix, extent, size, caster } = surface.frame(
+      frame,
+      v,
+      mipCount,
+      !!drawCaster,
+    )
+    if (grid?.quality !== quality || grid.extent !== extent) {
+      grid?.dispose()
+      grid = null
+      grid = rings(gl, quality, extent)
+    }
+    if (scene?.width !== width || scene.height !== height) {
+      scene?.dispose()
+      scene = null
+      scene = sceneTargets(gl, width, height)
+    }
+    const resolution = caster ? size : 1
+    if (shadow?.resolution !== resolution) {
+      shadow?.dispose()
+      shadow = null
+      shadow = resources(gl, (own) => ({
+        ...depthTarget(gl, own, resolution, resolution, true),
+        resolution,
+      }))
+    }
+    const blit = (dest, mask) => {
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, dest)
+      gl.blitFramebuffer(0, 0, width, height, 0, 0, width, height, mask, gl.NEAREST)
+    }
+    try {
+      if (caster) {
+        gl.bindFramebuffer(gl.FRAMEBUFFER, shadow.fbo)
+        gl.viewport(0, 0, size, size)
+        gl.clear(gl.DEPTH_BUFFER_BIT)
+        drawCaster(matrix)
+      }
+      gl.bindFramebuffer(gl.FRAMEBUFFER, scene.fbo)
+      gl.viewport(v.x, height - v.y - v.height, v.width, v.height)
+      gl.clearColor(...clear)
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
+      drawOpaque()
+      // Keep depth testing against the original hull while sampling a separate
+      // snapshot for absorption and contact foam. No feedback or CPU readback.
+      blit(scene.snapshot.fbo, gl.DEPTH_BUFFER_BIT)
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, scene.fbo)
+      gl.bindBufferBase(gl.UNIFORM_BUFFER, 0, gpu.constants)
+      gl.bufferSubData(gl.UNIFORM_BUFFER, 0, uniform)
+      const textures = [scene.snapshot.texture, gpu.detail, cube ?? gpu.blankCube, shadow.texture]
+      textures.forEach((texture, unit) => {
+        gl.activeTexture(gl.TEXTURE0 + unit)
+        gl.bindTexture(unit === 2 ? gl.TEXTURE_CUBE_MAP : gl.TEXTURE_2D, texture)
+      })
+      gl.enable(gl.DEPTH_TEST)
+      if (!cube) {
+        gl.depthFunc(gl.EQUAL)
+        gl.depthMask(false)
+        gl.useProgram(gpu.sky)
+        gl.drawArrays(gl.TRIANGLES, 0, 3)
+        gl.depthMask(true)
+      }
+      gl.depthFunc(gl.LESS)
+      gl.useProgram(gpu.water)
+      gl.bindVertexArray(grid.vao)
+      gl.drawElements(gl.TRIANGLES, grid.count, gl.UNSIGNED_INT, 0)
+      blit(null, gl.COLOR_BUFFER_BIT)
+    } finally {
+      gl.depthMask(true)
+      gl.disable(gl.DEPTH_TEST)
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null)
+      gl.bindVertexArray(null)
+      gl.useProgram(null)
+      gl.activeTexture(gl.TEXTURE0)
+    }
+  }
+  return {
+    draw,
+    dispose() {
+      scene?.dispose()
+      grid?.dispose()
+      shadow?.dispose()
+      gpu.dispose()
+    },
+  }
+}
+
+// Run the shared inverse Gerstner solve without compute or float render targets.
+// Only explicit SDK validation queries take this readback path.
+export function createOceanQueries(gl, stages) {
+  return resources(gl, (own) => {
+    const program = oceanProgram(gl, own, stages, ['novaV0', 'novaV1', 'novaV2'])
+    const constants = own('Buffer')
+    const input = own('Buffer')
+    const output = own('Buffer')
+    const vao = own('VertexArray')
+    gl.bindVertexArray(vao)
+    gl.bindBuffer(gl.ARRAY_BUFFER, input)
+    gl.enableVertexAttribArray(0)
+    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 8, 0)
+    return {
+      async sample({ args, points, count }, waitForFrame) {
+        const data = new Float32Array(count * 12)
+        gl.bindBufferBase(gl.UNIFORM_BUFFER, 0, constants)
+        gl.bufferData(gl.UNIFORM_BUFFER, args, gl.STREAM_DRAW)
+        gl.bindBuffer(gl.ARRAY_BUFFER, input)
+        gl.bufferData(gl.ARRAY_BUFFER, points, gl.STREAM_DRAW)
+        const target = gl.TRANSFORM_FEEDBACK_BUFFER
+        gl.bindBufferBase(target, 0, output)
+        gl.bufferData(target, data.byteLength, gl.STREAM_READ)
+        gl.bindVertexArray(vao)
+        gl.useProgram(program)
+        gl.enable(gl.RASTERIZER_DISCARD)
+        gl.beginTransformFeedback(gl.POINTS)
+        gl.drawArrays(gl.POINTS, 0, count)
+        gl.endTransformFeedback()
+        gl.disable(gl.RASTERIZER_DISCARD)
+        gl.useProgram(null)
+        gl.bindVertexArray(null)
+        gl.bindBufferBase(target, 0, null)
+        await waitForFrame(gl)
+        if (!gl.isBuffer(output)) throw Error('Ocean query cancelled')
+        gl.bindBuffer(target, output)
+        gl.getBufferSubData(target, 0, data)
+        gl.bindBuffer(target, null)
+        const error = gl.getError()
+        if (error !== gl.NO_ERROR) throw Error('WebGL 2 ocean query failed: ' + error)
+        return decodeOceanSamples(data)
+      },
+    }
+  })
+}

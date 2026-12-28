@@ -1,6 +1,6 @@
 // The same controller runs on VitePress and a plain static HTTP server.
 // All rendering, including the ship's shadows, uses one Nova renderer.
-const presets = {
+export const presets = {
   calm: {
     label: 'Calm blue',
     direction: [-0.33, 0.83, 0.45],
@@ -175,7 +175,9 @@ const toggles = {
   sunGlitter: 'Sun glitter',
   shadows: 'Water shadows',
   selfShadows: 'Hull self-shadow',
+  smaa: 'SMAA',
 }
+const backends = { auto: 'Auto', webgpu: 'WebGPU', webgl2: 'WebGL 2' }
 // HTML color inputs use sRGB. The SDK accepts linear colors.
 function toHex(linear) {
   return (
@@ -205,15 +207,18 @@ const markup = `
     ${Object.entries(presets)
       .map(([key, { label }]) => `<button type="button" data-preset="${key}">${label}</button>`)
       .join('')}
+    <label style="margin-left:auto">Backend <select data-select-backend aria-label="Graphics backend">${optionList(backends)}</select></label>
   </div>
-  <canvas tabindex="0" aria-label="Ocean. Drag to orbit, scroll to zoom, use WASD to move and Q or E for height."></canvas>
+  <div data-stage style="position:relative">
+    <canvas tabindex="0" aria-label="Ocean. Drag to orbit, scroll to zoom, use WASD to move and Q or E for height."></canvas>
+  </div>
   <div class="nv-bar">
     <button type="button" data-play>Pause</button>
     <label>Time <input type="number" data-time min="0" step="0.1" title="Set a time in seconds and pause"> s</label>
     <button type="button" data-reset>Reset view</button>
     <label>Camera <select data-camera>${optionList(Object.fromEntries(Object.entries(views).map(([k, v]) => [k, v[0]])))}</select></label>
     <label>Quality <select data-quality>${optionList({ low: 'Low', medium: 'Medium', high: 'High', ultra: 'Ultra' })}</select></label>
-    <span data-metrics></span>
+    <span data-metrics><span data-backend role="status"></span> · <span data-frames></span></span>
   </div>
   <div class="nv-boat">
     <label><input data-ship type="checkbox"> Vessel</label>
@@ -242,13 +247,13 @@ export async function mountOceanDemo(host, { createRenderer, shaderDirectory, bo
   host.setAttribute('data-ocean-demo', '')
   host.innerHTML = markup
   const query = (s) => host.querySelector(s)
-  const canvas = query('canvas')
-  const renderer = await createRenderer({
-    backend: 'webgpu',
-    canvas,
-    shaderDirectory,
-    powerPreference: 'high-performance',
-  })
+  const stage = query('[data-stage]')
+  const backendSelect = query('[data-select-backend]')
+  const create = (canvas, backend) =>
+    createRenderer({ canvas, backend, shaderDirectory, powerPreference: 'high-performance' })
+  let backend = 'auto',
+    canvas = query('canvas'),
+    renderer = await create(canvas, backend)
   const events = new AbortController()
   const on = (el, type, fn, opts = {}) =>
     el.addEventListener(type, fn, { ...opts, signal: events.signal })
@@ -263,6 +268,7 @@ export async function mountOceanDemo(host, { createRenderer, shaderDirectory, bo
     draft = 0,
     travel = 0,
     selfShadows = false,
+    smaa = true,
     shipName = 'Mariner',
     localURL = null
   let hull = {},
@@ -292,6 +298,12 @@ export async function mountOceanDemo(host, { createRenderer, shaderDirectory, bo
 
   function syncPanel() {
     const settings = renderer.getOceanSettings()
+    const gpu = renderer.getBackend() === 'webgpu'
+    for (const key of ['selfShadows', 'smaa']) {
+      const input = query(`[data-field="${key}"]`)
+      input.disabled = !gpu
+      input.parentElement.title = gpu ? '' : 'Requires WebGPU'
+    }
     for (const el of host.querySelectorAll('[data-preset]'))
       el.setAttribute('aria-pressed', String(el.dataset.preset === preset))
     query('[data-camera]').value = view
@@ -305,8 +317,9 @@ export async function mountOceanDemo(host, { createRenderer, shaderDirectory, bo
     query('[data-seed]').value = settings.seed
     const values = {
       ...settings,
-      shadows: settings.receiveShadows ?? selfShadows,
-      selfShadows,
+      shadows: settings.receiveShadows ?? (gpu && selfShadows),
+      selfShadows: gpu && selfShadows,
+      smaa: gpu && smaa,
       draft,
       speed,
       direction: Math.round(Math.atan2(settings.windDirection[1], settings.windDirection[0]) / rad),
@@ -322,22 +335,23 @@ export async function mountOceanDemo(host, { createRenderer, shaderDirectory, bo
       el.value = toHex(settings[el.dataset.color])
     for (const k in toggles) query(`[data-field="${k}"]`).checked = values[k]
   }
-  async function render() {
-    renderer.setOceanTime(time)
+  async function drawScene(target) {
+    target.setOceanTime(time)
     if (boat) {
-      const world = floatingHull(renderer, travel, 0, { ...hull, draft, floating })
-      await renderer.setScene([asset], [{ id: 'ship', assetId: 'ship', world }])
-      loaded = asset
-    } else if (loaded) {
-      await renderer.setScene([], [])
-      loaded = null
+      const world = floatingHull(target, travel, 0, { ...hull, draft, floating })
+      await target.setScene([asset], [{ id: 'ship', assetId: 'ship', world }])
+    } else if (target === renderer && loaded) {
+      await target.setScene([], [])
     }
     // Keep a fixed eye height on a non-floating hull to inspect the tide.
-    const level = boat && !floating ? 0 : renderer.getOceanSettings().seaLevel
-    renderer.setViewCamera(
-      cameraOf(orbit, boat ? travel : 0, level, (x, z) => renderer.sampleOcean(x, z)),
+    const level = boat && !floating ? 0 : target.getOceanSettings().seaLevel
+    target.setViewCamera(
+      cameraOf(orbit, boat ? travel : 0, level, (x, z) => target.sampleOcean(x, z)),
     )
-    await renderer.drawFrame()
+    await target.drawFrame()
+  }
+  function didRender() {
+    loaded = boat ? asset : null
     const now = performance.now()
     frames.push(now)
     while (frames.length > 2 && frames[1] < now - 1000) frames.shift()
@@ -347,8 +361,63 @@ export async function mountOceanDemo(host, { createRenderer, shaderDirectory, bo
         : 0
     const clock = query('[data-time]')
     if (document.activeElement !== clock) clock.value = time.toFixed(1)
-    query('[data-metrics]').textContent =
+    query('[data-frames]').textContent =
       canvas.width + ' × ' + canvas.height + (fps ? ' · ' + fps + ' FPS' : '')
+  }
+  async function render() {
+    await drawScene(renderer)
+    didRender()
+  }
+  function setup(target) {
+    target.setRenderScale(1 / Math.max(1, window.devicePixelRatio))
+    target.setLighting('pbr')
+    if (target.getBackend() === 'webgpu') {
+      target.setContinuousRendering(false)
+      target.setAntiAliasing({ method: smaa ? 'smaa' : 'off' })
+      target.setShadows({ enabled: selfShadows, samples: 2 })
+    }
+  }
+  function showBackend() {
+    const status = query('[data-backend]')
+    const { fallbackReason } = renderer.getCapabilities()
+    backendSelect.value = backend
+    status.dataset.backend = renderer.getBackend()
+    status.textContent = backends[renderer.getBackend()] + (fallbackReason ? ' (fallback)' : '')
+    status.title = fallbackReason
+  }
+  // A canvas cannot change its context type. Keep the active frame until the
+  // replacement has drawn the same vessel, time and view successfully.
+  async function switchBackend(requested) {
+    const nextCanvas = canvas.cloneNode(false)
+    nextCanvas.style.cssText = 'position:absolute; inset:0; visibility:hidden'
+    stage.append(nextCanvas)
+    let next
+    try {
+      next = await create(nextCanvas, requested)
+      if (disposed) return
+      setup(next)
+      next.setDirectionalLight(renderer.getDirectionalLight())
+      next.setOcean(renderer.getOceanSettings())
+      await drawScene(next)
+      if (disposed) return
+      renderer.dispose()
+      canvas.remove()
+      canvas = nextCanvas
+      canvas.removeAttribute('style')
+      backend = requested
+      renderer = next
+      frames.length = 0
+      didRender()
+      syncPanel()
+    } finally {
+      if (nextCanvas !== canvas) {
+        next?.dispose()
+        nextCanvas.remove()
+      }
+      if (!disposed) showBackend()
+      last = undefined
+      backendSelect.disabled = false
+    }
   }
   const draw = () => serialize(render)
   function configure(patch) {
@@ -365,9 +434,13 @@ export async function mountOceanDemo(host, { createRenderer, shaderDirectory, bo
       }
       if (patch.settings) renderer.setOcean(patch.settings)
       if (patch.shadows !== undefined) renderer.setOcean({ receiveShadows: patch.shadows })
-      if (patch.selfShadows !== undefined) {
+      if (patch.selfShadows !== undefined && renderer.getBackend() === 'webgpu') {
         selfShadows = patch.selfShadows
         renderer.setShadows({ enabled: selfShadows, samples: 2 })
+      }
+      if (patch.smaa !== undefined && renderer.getBackend() === 'webgpu') {
+        smaa = patch.smaa
+        renderer.setAntiAliasing({ method: smaa ? 'smaa' : 'off' })
       }
       if (patch.boat !== undefined) boat = patch.boat
       if (patch.floating !== undefined) floating = patch.floating
@@ -442,7 +515,7 @@ export async function mountOceanDemo(host, { createRenderer, shaderDirectory, bo
   function tick(now) {
     if (disposed) return
     raf = requestAnimationFrame(tick)
-    if (!visible || document.hidden) {
+    if (!visible || document.hidden || backendSelect.disabled) {
       last = undefined
       return
     }
@@ -469,12 +542,12 @@ export async function mountOceanDemo(host, { createRenderer, shaderDirectory, bo
       })
   }
   let pointer
-  on(canvas, 'pointerdown', (e) => {
+  on(stage, 'pointerdown', (e) => {
     canvas.focus({ preventScroll: true })
     canvas.setPointerCapture(e.pointerId)
     pointer = [e.clientX, e.clientY]
   })
-  on(canvas, 'pointermove', (e) => {
+  on(stage, 'pointermove', (e) => {
     if (!pointer || !canvas.hasPointerCapture(e.pointerId)) return
     const eye = e.shiftKey ? cameraOf(orbit).position : null
     orbit.yaw -= (e.clientX - pointer[0]) * 0.006
@@ -486,11 +559,11 @@ export async function mountOceanDemo(host, { createRenderer, shaderDirectory, bo
     pointer = [e.clientX, e.clientY]
     dirty = true
   })
-  on(canvas, 'lostpointercapture', () => {
+  on(stage, 'lostpointercapture', () => {
     pointer = null
   })
   on(
-    canvas,
+    stage,
     'wheel',
     (e) => {
       e.preventDefault()
@@ -499,14 +572,21 @@ export async function mountOceanDemo(host, { createRenderer, shaderDirectory, bo
     },
     { passive: false },
   )
-  on(canvas, 'keydown', (e) => {
+  on(stage, 'keydown', (e) => {
     if (['KeyW', 'KeyS', 'KeyA', 'KeyD', 'KeyQ', 'KeyE', 'ShiftLeft'].includes(e.code)) {
       e.preventDefault()
       keys.add(e.code)
     }
   })
-  on(canvas, 'keyup', (e) => keys.delete(e.code))
-  on(canvas, 'blur', () => keys.clear())
+  on(stage, 'keyup', (e) => keys.delete(e.code))
+  on(stage, 'focusout', () => keys.clear())
+  on(backendSelect, 'change', () => {
+    const requested = backendSelect.value
+    backendSelect.disabled = true
+    query('[data-error]').textContent = ''
+    query('[data-backend]').textContent = 'Switching…'
+    serialize(() => switchBackend(requested))
+  })
   // Coalesce slider and pointer events while the previous frame is in flight.
   const edit = (patch) => {
     if (patch.settings) patch.settings = { ...pendingEdit?.settings, ...patch.settings }
@@ -548,7 +628,7 @@ export async function mountOceanDemo(host, { createRenderer, shaderDirectory, bo
         v = el.type === 'checkbox' ? el.checked : Number(el.value)
       if (k === 'direction')
         edit({ settings: { windDirection: [Math.cos(v * rad), Math.sin(v * rad)] } })
-      else if (['draft', 'speed', 'shadows', 'selfShadows'].includes(k)) edit({ [k]: v })
+      else if (['draft', 'speed', 'shadows', 'selfShadows', 'smaa'].includes(k)) edit({ [k]: v })
       else edit({ settings: { [k]: v } })
     })
   }
@@ -579,20 +659,33 @@ export async function mountOceanDemo(host, { createRenderer, shaderDirectory, bo
     speed,
     draft,
     travel,
-    shadows: renderer.getOceanSettings().receiveShadows ?? selfShadows,
-    selfShadows,
+    shadows:
+      renderer.getOceanSettings().receiveShadows ??
+      (renderer.getBackend() === 'webgpu' && selfShadows),
+    selfShadows: renderer.getBackend() === 'webgpu' && selfShadows,
+    smaa: renderer.getAntiAliasing().method === 'smaa',
     shipName,
     settings: renderer.getOceanSettings(),
   })
-  const demo = { canvas, renderer, configure, draw, loadBoat, getState, dispose }
+  const demo = {
+    get canvas() {
+      return canvas
+    },
+    get renderer() {
+      return renderer
+    },
+    configure,
+    draw,
+    loadBoat,
+    getState,
+    dispose,
+  }
   try {
-    renderer.setContinuousRendering(false)
-    renderer.setRenderScale(1 / Math.max(1, window.devicePixelRatio))
-    renderer.setAntiAliasing({ method: 'smaa' })
-    renderer.setLighting('pbr')
-    await configure({ preset, shadows: true, selfShadows })
-    resize.observe(canvas)
-    observer.observe(canvas)
+    setup(renderer)
+    showBackend()
+    await configure({ preset, shadows: true })
+    resize.observe(stage)
+    observer.observe(stage)
     host.oceanDemo = demo
     host.dispatchEvent(new CustomEvent('ocean-ready', { detail: demo }))
     raf = requestAnimationFrame(tick)

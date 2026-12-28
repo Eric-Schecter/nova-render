@@ -2,6 +2,8 @@
 
 <ClientOnly><OceanPlayground /></ClientOnly>
 
+**Auto** uses WebGPU when available and falls back to WebGL 2. Pause and change **Backend** to compare the same wave phase, vessel, camera and lighting. Turn off **SMAA** and **Hull self-shadow** on WebGPU for a matched comparison. Both backends support **Water shadows**.
+
 Choose a sea state, then enable **Vessel** to test the ship in those conditions. **Sailing trial** restores the daytime winds and shows the ship. Increase **Ship speed** to sail with the camera following. Pause to inspect the waterline from different angles.
 
 Enter a **Time** in seconds to pause at a specific point. To check how the water intersects a stationary hull, set the speed to zero, turn off **Float with waves** and change **Sea level**.

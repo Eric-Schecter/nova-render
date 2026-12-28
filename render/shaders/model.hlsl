@@ -30,6 +30,11 @@ struct Vertex
     float4   environmentParams; // sin/cos rotation, IBL intensity, highest mip
     float4   skyParams;         // background intensity and visibility
     float4   irradiance[9];
+#ifdef NOVA_WEBGL2
+    // One rigid instance per draw. The material rows stay immutable as it moves.
+    float4x4 instanceWorld;
+    float4x4 instanceNormal;
+#endif
 };
 [[vk::binding(1, 0)]] StructuredBuffer<Vertex> vertices : register(t0);
 [[vk::binding(2, 0)]] Texture2D<float4>        baseTexture : register(t1);
@@ -550,8 +555,10 @@ VertexOut VSMain(float4 position : POSITION, float4 normal : NORMAL, float4 uv :
                  float4 uv1 : TEXCOORD1, float4 color : COLOR, float3 endpoint : TEXCOORD2)
 {
     Vertex v = {position, normal, uv, uv1, color};
-    const bool scene = false;
+    const bool scene = lightDirection.w > .5 && lightDirection.w < 1.5;
     InstanceData instance = (InstanceData)0;
+    instance.world = instanceWorld;
+    instance.normalMatrix = instanceNormal;
 #else
 VertexOut VSMain(uint id : SV_VertexID, uint instanceId : SV_InstanceID)
 {
@@ -595,9 +602,9 @@ VertexOut VSMain(uint id : SV_VertexID, uint instanceId : SV_InstanceID)
 #else
             other = float4(skinVertex(rasterOtherEndpoint(id, v.uv1.zw), uint(max(0, palette - 1)),
                                      palette > .5).position.xyz, 1);
+#endif
             if (scene)
                 other = mul(instance.world, other);
-#endif
         }
         o.position = expandRasterPrimitive(o.position, mul(viewProjection, other), v.uv1.zw);
         o.winding = 0;

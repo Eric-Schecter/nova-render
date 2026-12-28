@@ -1,19 +1,19 @@
 # Ocean
 
-[Try the ocean example](../examples/ocean) with the bundled <a href="../ocean/Mariner.glb" download>Mariner GLB</a> or a local ship. The WebGPU renderer places a camera-following, variable-density surface in the same view and depth buffer as your models. The water does not change model bounds, picking or framing.
+[Try the ocean example](../examples/ocean) with the bundled <a href="../ocean/Mariner.glb" download>Mariner GLB</a> or a local ship. WebGPU and WebGL 2 place a camera-following, variable-density surface in the same view and depth buffer as your models. The water does not change model bounds, picking or framing.
 
 Use `renderer.setOcean({ enabled: true })` for an ordinary Nova scene. If your application owns the WebGPU device and frame targets, use the [standalone pass](#standalone-pass).
 
 ## Static deployment
 
-Install the local **0.11.0** archive in the consuming project and copy its matching assets. Use the full package for GLB loading.
+For WebGL 2, run `npm run pack:web` in the source checkout. Install that archive from `build/packages` in the consuming project and copy its matching assets. The original 0.11.0 release supports WebGPU only. Use the full package for GLB loading.
 
 ```sh
 npm install ./nova-render-web-0.11.0.tgz
 npx nova-web-assets --out public/nova
 ```
 
-Serve the application over HTTPS or localhost. The asset directory includes `ocean.json`, the precompiled WGSL bundle generated from shared HLSL. No shader service is required. Keep the JS modules and shader assets on the same SDK version. Adjust `shaderDirectory` and model URLs for deployment below a subpath. Supply your own GLBs and optional [HDR environment](./environment).
+Serve the application over HTTPS or localhost. The source build ships precompiled WGSL in `ocean.json` and GLSL ES 3.00 in `ocean-webgl2.json`. Both come from the same HLSL. Keep `model-webgl2.json` for the hull and its shadow caster. No shader service is required. Keep the JS modules and shader assets on the same SDK version. Adjust `shaderDirectory` and model URLs for deployment below a subpath. Supply your own GLBs and optional [HDR environment](./environment).
 
 ## Add water to a scene
 
@@ -25,9 +25,10 @@ import { cameraFromOrbit, createRenderer } from '@nova/render-web'
 const renderer = await createRenderer({
   canvas: document.querySelector('canvas'),
   shaderDirectory: '/nova/',
+  backend: 'auto',
   powerPreference: 'high-performance', // Optional adapter preference on multi-GPU systems.
 })
-renderer.setContinuousRendering(false)
+if (renderer.getBackend() === 'webgpu') renderer.setContinuousRendering(false)
 renderer.setViewCamera({
   ...cameraFromOrbit({ target: [0, 7, 0], yaw: 35, pitch: 0.5, distance: 43 }),
   nearPlane: 0.08,
@@ -41,8 +42,11 @@ renderer.setDirectionalLight({
   intensity: 4.4,
 })
 renderer.setShadows({ enabled: false }) // Skip hull self-shadowing.
-renderer.setAntiAliasing({ method: 'smaa' })
-renderer.setPostProcessing({ enabled: true, toneMapping: 'aces', bloom: false })
+// Optional WebGPU-only features. Leave both off to compare the two backends.
+if (renderer.getBackend() === 'webgpu') {
+  renderer.setAntiAliasing({ method: 'smaa' })
+  renderer.setPostProcessing({ enabled: true, toneMapping: 'aces', bloom: false })
+}
 
 const assets = [{ id: 'hull', url: '/Mariner.glb', sourceSpace: true }]
 const ship = { id: 'vessel', assetId: 'hull' }
@@ -226,6 +230,11 @@ Here `model` is your existing model view with the current transforms. The SDK ex
 
 ## Scope
 
-`getOceanCapabilities()` reports the backend, quality levels, wave limit, depth formats, sample counts and supported features. This first integration targets WebGPU in the final Raster and Hybrid views. Use a single AA method. Split AA comparison, the separate AO preview and path tracing are incompatible. The HLSL is shared source. This Web SDK does not enable native DX12, Vulkan or Metal ocean runtime passes.
+`getOceanCapabilities()` reports the backend, quality levels, wave limit, depth formats, sample counts and supported features. Both backends support all four quality levels, CPU sampling and `await renderer.sampleOceanGPU(positions)`. The latter runs the same inverse wave solve via WebGPU compute or WebGL 2 transform feedback.
+
+- WebGL 2 supports a single-sample forward pass with procedural or HDR sky, one rigid GLB instance and its directional shadow on the water. `setScene([], [])` removes the instance. Each subsequent `setScene` with the same asset reuses its geometry. The ocean reads a separate 32-bit depth snapshot for hull contact and absorption.
+- WebGPU also supports multiple instances, animation, model self-shadows, post-processing, selectable AA, Hybrid and the standalone pass.
+
+Use a single AA method. Split AA comparison, the separate AO preview and path tracing are incompatible. The HLSL is shared source. This Web SDK does not enable native DX12, Vulkan or Metal ocean runtime passes.
 
 Reflections use sky and environment lighting. Opaque scene depth controls waterline occlusion, absorption and intersection foam. The current surface has no underwater view, refraction, SSR, dynamic planar capture, spectral FFT or physical ship wake.

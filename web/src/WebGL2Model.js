@@ -1,8 +1,9 @@
 import { modelVertexFloats } from './ModelVertex.js'
 import { sceneUniforms } from './ModelData.js'
+import { instanceNormal } from './SceneData.js'
 import { materialMipmaps } from './TextureFiltering.js'
 import { fallbackEnvironment } from './EnvironmentData.js'
-import { link } from './WebGL2Program.js'
+import { link, resources } from './WebGL2Program.js'
 
 // Same order as MaterialData.materialTextureKeys. SPIRV-Cross emits a second
 // sampler for unfiltered Load/GetDimensions calls on the same HLSL texture.
@@ -18,6 +19,8 @@ const maps = [
   'materialRows',
 ]
 const cubeUnit = maps.length
+// Scene plus the WebGL 2 per-draw world and inverse-transpose matrices.
+const sceneFloats = 96 + 16 + 16
 function bindProgram(gl, stages) {
   const program = link(gl, stages)
   try {
@@ -25,7 +28,8 @@ function bindProgram(gl, stages) {
     const block = gl.getUniformBlockIndex(program, 'type_Scene')
     if (
       block === gl.INVALID_INDEX ||
-      gl.getActiveUniformBlockParameter(program, block, gl.UNIFORM_BLOCK_DATA_SIZE) !== 96 * 4
+      gl.getActiveUniformBlockParameter(program, block, gl.UNIFORM_BLOCK_DATA_SIZE) !==
+        sceneFloats * 4
     )
       throw Error('Unexpected WebGL 2 model scene layout')
     gl.uniformBlockBinding(program, block, 0)
@@ -48,35 +52,6 @@ function bindProgram(gl, stages) {
     throw error
   } finally {
     gl.useProgram(null)
-  }
-}
-
-// Keep incomplete replacements separate so failed uploads leave the last
-// working model in place. Handles are discarded on WebGL context loss.
-function resources(gl, create) {
-  const cleanup = []
-  function own(type) {
-    const handle = gl['create' + type]()
-    if (!handle) throw Error('WebGL 2 could not allocate ' + type)
-    cleanup.push(() => gl['delete' + type](handle))
-    return handle
-  }
-  function dispose() {
-    for (const release of cleanup.splice(0)) release()
-  }
-  try {
-    const result = create(own)
-    const error = gl.getError()
-    if (error !== gl.NO_ERROR) throw Error('WebGL 2 model upload failed: ' + error)
-    return { ...result, dispose }
-  } catch (error) {
-    dispose()
-    throw error
-  } finally {
-    gl.bindVertexArray(null)
-    gl.bindBuffer(gl.ARRAY_BUFFER, null)
-    gl.bindTexture(gl.TEXTURE_2D, null)
-    gl.bindTexture(gl.TEXTURE_CUBE_MAP, null)
   }
 }
 
@@ -201,15 +176,41 @@ function uploadEnvironment(gl, environment) {
 
 export function createWebGL2ModelPass(gl, shaders) {
   const program = bindProgram(gl, shaders)
-  let sky, model, cubes
+  let sky, caster, model, cubes
+  const values = new Float32Array(sceneFloats)
   const uniform = gl.createBuffer()
   if (!uniform) {
     gl.deleteProgram(program)
     throw Error('WebGL 2 could not allocate scene uniforms')
   }
   gl.bindBuffer(gl.UNIFORM_BUFFER, uniform)
-  gl.bufferData(gl.UNIFORM_BUFFER, 96 * 4, gl.DYNAMIC_DRAW)
+  gl.bufferData(gl.UNIFORM_BUFFER, values.byteLength, gl.DYNAMIC_DRAW)
   gl.bindBuffer(gl.UNIFORM_BUFFER, null)
+  function bindScene(world) {
+    values[35] = world ? 1 : 2 // Rigid instance or single model with material records.
+    values[75] = 0 // No raster globals or shadow BVH.
+    if (world) {
+      values.set(world, 96)
+      values.set(instanceNormal(world), 112)
+    }
+    gl.bindBufferBase(gl.UNIFORM_BUFFER, 0, uniform)
+    gl.bufferSubData(gl.UNIFORM_BUFFER, 0, values)
+    model?.textures.forEach((texture, unit) => {
+      gl.activeTexture(gl.TEXTURE0 + unit)
+      gl.bindTexture(gl.TEXTURE_2D, texture)
+    })
+  }
+  function drawMesh(shader) {
+    gl.enable(gl.DEPTH_TEST)
+    gl.depthFunc(gl.LESS)
+    gl.useProgram(shader)
+    gl.bindVertexArray(model.vao)
+    gl.drawArrays(gl.TRIANGLES, 0, model.count)
+    gl.bindVertexArray(null)
+    gl.useProgram(null)
+    gl.disable(gl.DEPTH_TEST)
+    gl.activeTexture(gl.TEXTURE0)
+  }
   return {
     setModel(data) {
       const next = uploadModel(gl, data)
@@ -222,16 +223,21 @@ export function createWebGL2ModelPass(gl, shaders) {
       cubes?.dispose()
       cubes = next
     },
-    draw(data, camera, aspect, lighting, light, environment, settings) {
-      const values = sceneUniforms(data, camera, aspect, lighting, light, environment, settings)
-      values[35] = 2 // Single model with material records, as in ModelView.draw().
-      values[75] = 0 // No raster globals or shadow BVH.
-      gl.bindBufferBase(gl.UNIFORM_BUFFER, 0, uniform)
-      gl.bufferSubData(gl.UNIFORM_BUFFER, 0, values)
-      model.textures.forEach((texture, unit) => {
-        gl.activeTexture(gl.TEXTURE0 + unit)
-        gl.bindTexture(gl.TEXTURE_2D, texture)
-      })
+    get environmentCube() {
+      return cubes.lighting
+    },
+    drawCaster(data, matrix, world) {
+      caster ??= bindProgram(gl, { vert: shaders.vert, frag: shaders.casterFrag })
+      values.fill(0)
+      values.set(matrix)
+      values.set(data.baseColor, 20)
+      values[43] = values[47] = 1 // Square shadow map for expanded line primitives.
+      bindScene(world)
+      drawMesh(caster)
+    },
+    draw(data, camera, aspect, lighting, light, environment, settings, world) {
+      values.set(sceneUniforms(data, camera, aspect, lighting, light, environment, settings))
+      bindScene(world)
       gl.activeTexture(gl.TEXTURE0 + cubeUnit)
       if (environment && settings.showBackground) {
         gl.disable(gl.DEPTH_TEST)
@@ -240,14 +246,11 @@ export function createWebGL2ModelPass(gl, shaders) {
         gl.drawArrays(gl.TRIANGLES, 0, 3)
       }
       gl.bindTexture(gl.TEXTURE_CUBE_MAP, cubes.lighting)
-      gl.enable(gl.DEPTH_TEST)
-      gl.useProgram(program)
-      gl.bindVertexArray(model.vao)
-      gl.drawArrays(gl.TRIANGLES, 0, model.count)
-      gl.bindVertexArray(null)
-      gl.useProgram(null)
-      gl.disable(gl.DEPTH_TEST)
-      gl.activeTexture(gl.TEXTURE0)
+      if (model) drawMesh(program)
+      else {
+        gl.useProgram(null)
+        gl.activeTexture(gl.TEXTURE0)
+      }
     },
     dispose() {
       model?.dispose()
@@ -255,6 +258,7 @@ export function createWebGL2ModelPass(gl, shaders) {
       gl.deleteBuffer(uniform)
       gl.deleteProgram(program)
       if (sky) gl.deleteProgram(sky)
+      if (caster) gl.deleteProgram(caster)
     },
   }
 }

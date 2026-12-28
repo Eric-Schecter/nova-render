@@ -13,8 +13,8 @@ Checked items are implemented; unchecked items are not yet supported.
 - [x] Linux — Vulkan
 - [x] Web — WebGPU, without WASM
 - [ ] iOS / Android
-- [x] WebGL 2 fallback for triangles, static GLB models, PBR and HDR environments in source builds
-- [ ] WebGL 2 animation, transparency and ocean
+- [x] WebGL 2 fallback for triangles, static GLB models, PBR, HDR environments and [ocean rendering](docs/api/ocean.md) in source builds
+- [ ] WebGL 2 skeletal animation and blended transparency
 
 Release **0.10.30** provides C++ SDKs for macOS ARM64, iOS devices, iOS Simulator and Android ARM64, plus a WebGPU npm package. The [Windows x64 SDK 0.10.1](https://github.com/Eric-Schecter/nova-render/releases/tag/v0.10.1) was validated with DirectX 12 and Vulkan.
 
@@ -99,7 +99,7 @@ await renderer.setShader(shader)
 await renderer.drawFrame()
 ```
 
-The linked release requires WebGPU over HTTPS or localhost. The current source build adds [automatic WebGL 2 fallback](docs/api/web.md#browser-backends) for the triangle and static GLB models with directional and HDR environment lighting. Animation, blended transparency, ocean and advanced passes still require WebGPU.
+The linked release requires WebGPU over HTTPS or localhost. The current source build adds [automatic WebGL 2 fallback](docs/api/web.md#browser-backends) for the triangle, static GLB models with PBR lighting and the [Ocean demo](docs/examples/ocean.md) with one moving ship. Multiple instances, skeletal animation, blended transparency and advanced passes still require WebGPU.
 
 Building from source requires Node.js 22+, DXC and SPIRV-Cross. Documentation builds also use Python 3 to cache and verify the 206 MB reference archive; browsers load only the selected scene:
 

@@ -43,7 +43,16 @@ OceanVertex OceanVS(float3 grid : POSITION)
 float3 oceanOutput(float3 radiance)
 {
     float3 c = max(0, radiance) * clipInfo.w;
-    return horizon.w > .5 ? c : 1 - exp(-c);
+    c = horizon.w > .5 ? c : 1 - exp(-c);
+#ifdef NOVA_WEBGL2
+    // Direct display output. WebGPU applies this transfer in the final AA pass.
+    return float3(
+      c.x <= .0031308 ? c.x * 12.92 : 1.055 * pow(c.x, 1 / 2.4) - .055,
+      c.y <= .0031308 ? c.y * 12.92 : 1.055 * pow(c.y, 1 / 2.4) - .055,
+      c.z <= .0031308 ? c.z * 12.92 : 1.055 * pow(c.z, 1 / 2.4) - .055);
+#else
+    return c;
+#endif
 }
 
 float3 oceanSky(float3 dir, bool background, float roughness)
@@ -105,9 +114,16 @@ float waveShadow(float3 relative)
     float3 q = float3(dot(p, casterX), dot(p, casterY), dot(p, casterZ));
     float extent = max(abs(q.x), abs(q.y));
     if (extent >= 1 || q.z <= 0 || q.z >= 1) return 1;
+#ifdef NOVA_WEBGL2
+    // GL starts at the bottom left. Mirror the entire PCF kernel as well
+    // as its centre so the four taps land on the same light-space texels.
+    float2 uv = q.xy * .5 + .5;
+    float2 s = float2(.39, -.92) * absorption.w;
+#else
     float2 uv = q.xy * float2(.5, -.5) + .5;
-    float d = q.z - sunColor.w;
     float2 s = float2(.39, .92) * absorption.w;
+#endif
+    float d = q.z - sunColor.w;
     float visibility = casterMap.SampleCmpLevelZero(casterSampler, uv + s.xy, d)
                      + casterMap.SampleCmpLevelZero(casterSampler, uv - s.xy, d)
                      + casterMap.SampleCmpLevelZero(casterSampler, uv + float2(s.y,-s.x), d)
@@ -211,6 +227,31 @@ float4 OceanPS(OceanVertex i) : SV_Target
 }
 
 // Same inverse solve as on the CPU. Queries do not read back render targets.
+#ifdef NOVA_WEBGL2
+// WebGL 2 captures three float4s per input point with transform feedback.
+// Keep the order and contents identical to the compute buffer below.
+struct OceanProbe
+{
+    float4 position : SV_Position;
+    float4 displacementHeight : TEXCOORD0;
+    float4 normalCrest : TEXCOORD1;
+    float4 velocity : TEXCOORD2;
+};
+OceanProbe OceanQueryVS(float2 pointXZ : POSITION)
+{
+    OceanWaveSample w = oceanSampleWorld(pointXZ);
+    OceanProbe o;
+    o.position = float4(0, 0, 0, 1);
+    o.displacementHeight = float4(w.displacement, w.displacement.y + rightTan.y);
+    o.normalCrest = float4(w.normal, w.crest);
+    o.velocity = float4(w.velocity, 0);
+    return o;
+}
+float4 OceanQueryPS() : SV_Target
+{
+    return 0;
+}
+#else
 [[vk::binding(7,0)]] StructuredBuffer<float2> queryPoints : register(t7);
 [[vk::binding(8,0)]] RWStructuredBuffer<float4> queryResults : register(u8);
 [numthreads(64,1,1)]
@@ -222,3 +263,4 @@ void OceanQueryCS(uint3 id : SV_DispatchThreadID)
     queryResults[id.x * 3 + 1] = float4(w.normal, w.crest);
     queryResults[id.x * 3 + 2] = float4(w.velocity, 0);
 }
+#endif

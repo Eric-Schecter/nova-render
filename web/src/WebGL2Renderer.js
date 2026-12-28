@@ -1,5 +1,9 @@
 import { cameraFromOrbit, copyViewCamera, copyViewport, resolveViewport } from './Camera.js'
-import { validateCamera } from './ModelData.js'
+import { emptyModelData, validateCamera } from './ModelData.js'
+import { SceneData } from './SceneData.js'
+import { OceanSurface, oceanCapabilities } from './OceanSurface.js'
+import { createWebGL2OceanPass, createOceanQueries } from './WebGL2Ocean.js'
+import { copyShadows } from './Atmosphere.js'
 import { modelTriangleFloats } from './ModelVertex.js'
 import { loadSingleModel } from './GeometryLoader.js'
 import { materialCapabilities, packMaterials, validateMaterial } from './MaterialData.js'
@@ -18,7 +22,14 @@ import {
 } from './RendererCommon.js'
 
 const unsupported =
-  'WebGL 2 supports triangles and static forward models. This feature requires WebGPU.'
+  'WebGL 2 supports triangles, rigid forward models and ocean rendering. This feature requires WebGPU.'
+const empty = emptyModelData()
+
+async function readShaders(url) {
+  const response = await fetch(url)
+  if (!response.ok) throw Error('Missing WebGL 2 shaders: ' + url)
+  return response.json()
+}
 
 export function createWebGL2Renderer(
   canvas,
@@ -63,7 +74,14 @@ class WebGL2Renderer {
   #limit
   #program
   #stages
-  #shaderURL
+  #shaderDirectory
+  #scene
+  #casts = true
+  #ocean = new OceanSurface()
+  #oceanPass
+  #oceanQueries
+  #oceanShaders
+  #shadows = copyShadows()
   #modelShaders
   #modelPass
   #model
@@ -86,16 +104,17 @@ class WebGL2Renderer {
   #lost = (event) => {
     event.preventDefault()
     this.#program = undefined
-    this.#modelPass = undefined
+    this.#modelPass = this.#oceanPass = this.#oceanQueries = undefined
   }
 
   constructor(canvas, gl, fallbackReason, shaderDirectory) {
     this.#canvas = canvas
     this.#gl = gl
     this.#fallbackReason = fallbackReason
-    this.#shaderURL = shaderDirectory.replace(/\/?$/, '/') + 'model-webgl2.json'
+    this.#shaderDirectory = shaderDirectory.replace(/\/?$/, '/')
     this.#limit = Math.min(
       gl.getParameter(gl.MAX_RENDERBUFFER_SIZE),
+      gl.getParameter(gl.MAX_TEXTURE_SIZE),
       ...gl.getParameter(gl.MAX_VIEWPORT_DIMS),
     )
     canvas.addEventListener('webglcontextlost', this.#lost)
@@ -125,7 +144,7 @@ class WebGL2Renderer {
       backend: this.getBackend(),
       fallbackReason: this.#fallbackReason,
       models: true,
-      ocean: false,
+      ocean: true,
       rayTracing: false,
       pathTracing: false,
       softwareRayTracing: false,
@@ -136,7 +155,13 @@ class WebGL2Renderer {
   }
   getOceanCapabilities() {
     this.#check()
-    return { supported: false, backend: this.getBackend(), modes: [], reason: unsupported }
+    return {
+      ...oceanCapabilities(),
+      backend: this.getBackend(),
+      modes: ['raster'],
+      depthFormats: ['depth32float'],
+      sampleCounts: [1],
+    }
   }
   getHybridCapabilities() {
     this.#check()
@@ -149,6 +174,10 @@ class WebGL2Renderer {
   getMaterialCapabilities() {
     this.#check()
     return { ...materialCapabilities(), blend: false, maskShadows: false, transparency: 'none' }
+  }
+  async #prepareModel() {
+    this.#modelShaders ??= await readShaders(this.#shaderDirectory + 'model-webgl2.json')
+    this.#check()
   }
   #pass() {
     if (!this.#modelPass) {
@@ -176,15 +205,12 @@ class WebGL2Renderer {
       const data = await loadSingleModel(url, { materialVariant })
       this.#check()
       this.#validateModel(data)
-      if (!this.#modelShaders) {
-        const response = await fetch(this.#shaderURL)
-        if (!response.ok) throw Error('Missing WebGL 2 model shaders: ' + this.#shaderURL)
-        this.#modelShaders = await response.json()
-        this.#check()
-      }
+      await this.#prepareModel()
       this.#pass().setModel(data)
       this.#model = data
       this.#modelURL = url
+      this.#scene = undefined
+      this.#casts = true
       if (this.#program) this.#gl.deleteProgram(this.#program)
       this.#program = this.#stages = undefined
       this.#panel?.refresh()
@@ -193,12 +219,23 @@ class WebGL2Renderer {
   }
   getMaterials(assetId = '') {
     this.#check()
+    if (this.#scene) return this.#scene.getMaterials(assetId)
     if (!this.#model || assetId) throw Error('No model material slots')
     return structuredClone(this.#model.materials)
   }
   setMaterial(slot, material, assetId = '') {
     material = validateMaterial(material)
-    return this.#enqueue(() => {
+    return this.#enqueue(async () => {
+      if (this.#scene) {
+        const next = this.#scene.fork()
+        const { model } = await next.setMaterial(assetId, slot, material)
+        this.#check()
+        this.#validateModel(model)
+        this.#pass().setModel(model)
+        this.#model = model
+        this.#scene = next
+        return
+      }
       if (
         !this.#model ||
         assetId ||
@@ -215,8 +252,54 @@ class WebGL2Renderer {
       this.#model = data
     })
   }
-  async setScene() {
-    throw Error(unsupported)
+  setScene(assets, instances) {
+    if (
+      !Array.isArray(assets) ||
+      !Array.isArray(instances) ||
+      assets.length !== instances.length ||
+      assets.length > 1 ||
+      (assets.length && (!assets[0]?.url || !instances[0] || instances[0].skinSource !== undefined))
+    )
+      return Promise.reject(
+        Error('WebGL 2 scenes require one rigid GLB instance or an empty scene'),
+      )
+    const [sources, input] = structuredClone([assets, instances])
+    const casts = input[0]?.castShadow ?? true
+    if (typeof casts !== 'boolean') return Promise.reject(Error('Invalid castShadow flag'))
+    // GL uses the actual mesh for its depth map. Avoid building an unused shadow BVH.
+    if (input.length) input[0].castShadow = false
+    return this.#enqueue(async () => {
+      let next
+      if (input.length) {
+        next = this.#scene?.fork() ?? new SceneData()
+        const { model } = await next.build(sources, input)
+        this.#check()
+        if (next.players.size || model.skinInputs?.byteLength)
+          throw Error('Animated GLB models require WebGPU')
+        if (model !== this.#model) {
+          this.#validateModel(model)
+          await this.#prepareModel()
+          this.#pass().setModel(model)
+          this.#model = model
+        }
+      } else {
+        this.#modelPass?.dispose()
+        this.#model = this.#modelPass = undefined
+      }
+      this.#casts = casts
+      this.#scene = next
+      this.#modelURL = undefined
+      if (this.#program) this.#gl.deleteProgram(this.#program)
+      this.#program = this.#stages = undefined
+    })
+  }
+  getSceneAssetBounds(id) {
+    this.#check()
+    return this.#scene?.assetBounds(id) ?? null
+  }
+  getSceneInstanceBounds(id) {
+    this.#check()
+    return this.#scene?.instanceBounds(id) ?? null
   }
   loadEnvironment(url) {
     return this.#enqueue(async () => {
@@ -237,8 +320,49 @@ class WebGL2Renderer {
     this.#check()
     return { ...this.#environmentSettings }
   }
-  setOcean() {
-    throw Error(unsupported)
+  setOcean(value) {
+    this.#check()
+    this.#ocean.setOcean(value)
+    if (!this.#ocean.settings.enabled) {
+      this.#oceanPass?.dispose()
+      this.#oceanQueries?.dispose()
+      this.#oceanPass = this.#oceanQueries = undefined
+    }
+  }
+  getOceanSettings() {
+    this.#check()
+    return structuredClone(this.#ocean.settings)
+  }
+  setOceanTime(seconds) {
+    this.#check()
+    this.#ocean.setOceanTime(seconds)
+  }
+  sampleOcean(x, z) {
+    this.#check()
+    return this.#ocean.sampleOcean(x, z)
+  }
+  sampleOceanBatch(positions) {
+    this.#check()
+    return this.#ocean.sampleOceanBatch(positions)
+  }
+  async sampleOceanGPU(positions) {
+    this.#check()
+    const query = this.#ocean.query(positions, Math.floor((128 * 1024 * 1024) / 48))
+    if (!query) return []
+    return this.#enqueue(async () => {
+      this.#oceanShaders ??= await readShaders(this.#shaderDirectory + 'ocean-webgl2.json')
+      this.#check()
+      this.#oceanQueries ??= createOceanQueries(this.#gl, this.#oceanShaders.query)
+      return this.#oceanQueries.sample(query, waitForFrame)
+    })
+  }
+  setShadows(value) {
+    this.#check()
+    this.#shadows = copyShadows({ ...this.#shadows, ...value })
+  }
+  getShadows() {
+    this.#check()
+    return copyShadows(this.#shadows)
   }
   setLighting(mode) {
     this.#check()
@@ -294,7 +418,7 @@ class WebGL2Renderer {
       this.#program = next
       this.#stages = stages
       this.#modelPass?.dispose()
-      this.#modelPass = this.#model = this.#modelURL = undefined
+      this.#scene = this.#modelPass = this.#model = this.#modelURL = undefined
       this.#environment = this.#environmentURL = undefined
       this.#panel?.refresh()
     })
@@ -364,32 +488,70 @@ class WebGL2Renderer {
     this.#orbitControls?.dispose()
     this.#orbitControls = undefined
   }
+  #drawModel(v, camera, world) {
+    if (!this.#model && !this.#environment) return
+    this.#pass().draw(
+      this.#model ?? empty,
+      camera,
+      v.width / v.height,
+      this.#lighting,
+      this.#light,
+      this.#environment,
+      this.#environmentSettings,
+      world,
+    )
+  }
   drawFrame(onSubmitted) {
     return this.#enqueue(async () => {
-      if (!this.#model && !this.#stages) throw Error('Call setShader or loadModel first')
+      if (this.#ocean.settings.enabled) {
+        this.#oceanShaders ??= await readShaders(this.#shaderDirectory + 'ocean-webgl2.json')
+        if (this.#environment && !this.#modelShaders) await this.#prepareModel()
+        this.#check()
+      }
+      if (!this.#model && !this.#stages && !this.#ocean.settings.enabled)
+        throw Error('Call setShader, loadModel or enable the ocean first')
       const size = resizeCanvas(this.#canvas, this.#scale, this.#limit)
       if (!size) return 'skipped'
       const v = resolveViewport(this.#viewport, size.width, size.height)
       if (!v.width || !v.height) return 'skipped'
       const gl = this.#gl
-      gl.viewport(v.x, size.height - v.y - v.height, v.width, v.height)
-      gl.clearColor(...this.#clear)
-      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
-      if (this.#model) {
-        this.#pass().draw(
-          this.#model,
-          this.getViewCamera(),
-          v.width / v.height,
-          this.#lighting,
-          this.#light,
-          this.#environment,
-          this.#environmentSettings,
+      const world = this.#scene?.pickInstances[0].world
+      const camera = this.getViewCamera()
+      if (this.#ocean.settings.enabled) {
+        // Context restoration can re-upload textures and reset GL bindings.
+        // Finish those uploads before binding either ocean framebuffer.
+        const modelPass = this.#model || this.#environment ? this.#pass() : null
+        this.#oceanPass ??= createWebGL2OceanPass(gl, this.#oceanShaders)
+        this.#oceanPass.draw(
+          this.#ocean,
+          {
+            ...size,
+            viewport: v,
+            camera,
+            light: this.#light,
+            shadows: this.#shadows,
+            environment: this.#environmentSettings,
+            hdr: false,
+            clear: this.#clear,
+            cube: this.#environment && modelPass.environmentCube,
+            mipCount: this.#environment?.mips.length,
+          },
+          () => this.#drawModel(v, camera, world),
+          this.#model &&
+            this.#casts &&
+            ((matrix) => modelPass.drawCaster(this.#model, matrix, world)),
         )
       } else {
-        this.#program ??= link(gl, this.#stages)
-        gl.useProgram(this.#program)
-        gl.drawArrays(gl.TRIANGLES, 0, 3)
-        gl.useProgram(null)
+        gl.viewport(v.x, size.height - v.y - v.height, v.width, v.height)
+        gl.clearColor(...this.#clear)
+        gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
+        if (this.#model) this.#drawModel(v, camera, world)
+        else {
+          this.#program ??= link(gl, this.#stages)
+          gl.useProgram(this.#program)
+          gl.drawArrays(gl.TRIANGLES, 0, 3)
+          gl.useProgram(null)
+        }
       }
       const error = gl.getError()
       if (error !== gl.NO_ERROR) throw Error('WebGL 2 draw failed: ' + error)
@@ -446,6 +608,9 @@ class WebGL2Renderer {
     this.disableParameterPanel()
     this.disableOrbitControls()
     this.#modelPass?.dispose()
+    this.#oceanPass?.dispose()
+    this.#oceanQueries?.dispose()
+    this.#scene = this.#oceanPass = this.#oceanQueries = this.#oceanShaders = undefined
     this.#modelPass = this.#modelShaders = this.#model = this.#environment = undefined
     this.#canvas.removeEventListener('webglcontextlost', this.#lost)
     if (this.#program) this.#gl.deleteProgram(this.#program)

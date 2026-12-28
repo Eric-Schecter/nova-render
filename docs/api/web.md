@@ -24,13 +24,13 @@ The runnable source is `web/examples/triangle.js`; the documentation executes an
 
 ## Browser backends
 
-Compare backends in [Triangle](../examples/triangle), [Model loading](../examples/damaged-helmet), [Lighting](../examples/lighting) and [Skybox and environment lighting](../examples/environment). Deploy `triangle.json` and `model-webgl2.json` from the same build as the JavaScript. Older packages only contain WGSL.
+Compare backends in [Triangle](../examples/triangle), [Model loading](../examples/damaged-helmet), [Lighting](../examples/lighting), [Skybox and environment lighting](../examples/environment) and [Ocean](../examples/ocean). Deploy `triangle.json`, `model-webgl2.json` and `ocean-webgl2.json` from the same build as the JavaScript. Older packages only contain WGSL.
 
 | `backend` | Selection |
 | --- | --- |
 | `auto` (default) | Try WebGPU first. If WebGPU, its adapter, device or canvas context is unavailable, try WebGL 2. |
-| `webgpu` | Require WebGPU. Use for animation, scenes with multiple instances, transparency, ocean and advanced passes. |
-| `webgl2` | Require WebGL 2. Supports the triangle, static GLB models, unlit and forward PBR, directional light, HDR environments and orbit controls. |
+| `webgpu` | Require WebGPU. Use for animation, scenes with multiple instances, transparency, Hybrid and advanced passes. |
+| `webgl2` | Require WebGL 2. Supports the triangle, static GLB models, unlit and forward PBR, directional light, HDR environments, orbit controls and oceans with one rigid GLB instance. |
 
 `renderer.getBackend()` returns `webgpu` or `webgl2`. Check `renderer.getCapabilities()` for `models`, `ocean` and `fallbackReason`. The reason is empty when no fallback occurred. Both backends failing rejects the creation promise. Applications can show a static image in that case.
 
@@ -55,6 +55,8 @@ renderer.enableParameterPanel()
 ```
 
 The WebGL 2 path uses the same GLB importer, material records, camera and HLSL as WebGPU. It supports multiple material slots, runtime `getMaterials()` and `setMaterial()`, opaque and alpha-masked surfaces, double-sided materials, metallic-roughness, normals, occlusion and emission. Use `loadEnvironment()` with a prefiltered Nova environment to add image-based lighting.
+
+[Ocean](./ocean) supports `setScene` with one rigid GLB instance, its world transform and `sourceSpace` on either backend. Use `setScene([], [])` to remove the vessel. Water shadows use a directional depth map. Set `receiveShadows: true` to enable them independently of model self-shadowing.
 
 WebGL 2 rejects animated models, alpha blending, transmission and toon lighting. Its forward pass has no shadow BVH, deferred rendering, post-processing or selectable AA. Check `getMaterialCapabilities()` and `getRasterCapabilities()` before offering controls. The Core package omits file import.
 

@@ -1,8 +1,31 @@
-# Ocean validation · Web SDK 0.11.0
+# Ocean validation
 
-The [Ocean demo](../examples/ocean) runs entirely from static files. [Integration guide](../api/ocean). Local build `9dbfe36` contains the renderer, example, shaders, tests and API guide. The package manifest recorded a clean working tree. No public release was created.
+The [Ocean demo](../examples/ocean) runs entirely from static files. See the [integration guide](../api/ocean) for deployment and backend limits.
+
+## WebGPU and WebGL 2 in the source build
+
+Apple M4, headless Chrome 159.0.8154.113, 1920 × 1080, High. Both runs used the same Mariner GLB, five buoyancy probes, Sailing trial light and waves, seed 2026 and three-quarter camera. The ship and camera moved at 2 m/s starting at 2.5 s. Water shadows, foam and environment reflections were on. AA, post-processing and hull self-shadows were off.
+
+| Backend | GPU P50 / P95 (ms) | Frame completion P50 / P95 (ms) |
+| --- | ---: | ---: |
+| WebGPU | 1.84 / 7.27 | 5.5 / 11.4 |
+| WebGL 2 | 6.88 / 9.64 | 9.8 / 13.3 |
+
+Each timing run warmed up for 12 frames per backend, then alternated order across four rounds of 30 frames per backend. The GPU run used WebGPU pass timestamps and WebGL 2 elapsed queries through the final blit. The separate application run includes sampling, model updates, submission and waiting for GPU completion. Both measurements cover the whole scene and exclude display presentation.
+
+At the waterline the mean absolute RGB channel difference was 0.024 on a 0–255 scale. Toggling reflections, foam and water shadows separately gave 99.997%, 99.88% and 99.86% intersection over union between the two backends' affected pixels. A pixel counted if any channel changed by more than three levels. Across 11 captures the same threshold found no differing pixels between forced WebGL 2 and automatic fallback with WebGPU hidden.
+
+```sh
+npm run shaders:webgpu
+node scripts/webgpu/check-webgl2-ocean.mjs --1080p
+node scripts/webgpu/check-webgl2-ocean.mjs --1080p --gpu-timing
+```
+
+Reports and PNG comparisons are written under `build/validation/webgl2-ocean/1080p`. GPU timing requires WebGPU timestamp queries and `EXT_disjoint_timer_query_webgl2`.
 
 ## 1080p sailing trial
+
+The following WebGPU-only measurements used the original Web SDK 0.11.0 build `9dbfe36` with SMAA.
 
 The **High** preset fits the 3 ms incremental GPU budget on the tested RTX 4060 Laptop. The demo defaults to shadows cast by the ship onto the water, with expensive model self-shadow rays disabled. It retains the PBR hull, sky, wave geometry, foam, ship motion and SMAA.
 

@@ -19,7 +19,7 @@ await renderer.drawFrame()
 Serve `public/` with your application. For subpath deployments, pass the actual asset
 base URL through `shaderDirectory` (include a trailing slash). The asset-copy command
 only copies package-owned files and does not remove unrelated files in the destination.
-Assets include WGSL, GLSL ES 3.00 stages for triangles, models and sky, and SMAA tables. Static
+Assets include WGSL, GLSL ES 3.00 stages for triangles, models, sky and ocean, and SMAA tables. Static
 deployments need no DXC, SPIRV-Cross, shader server, WASM or runtime npm dependencies.
 
 The default `backend: 'auto'` falls back to WebGL 2 if WebGPU initialization fails.
@@ -27,7 +27,10 @@ Inspect `renderer.getBackend()` and `renderer.getCapabilities().fallbackReason`.
 The full SDK supports `loadModel()` on WebGL 2 for static GLBs, including opaque
 and alpha-masked PBR materials, directional light and prefiltered HDR environments.
 Use `backend: 'webgl2'` to test this path. Use `backend: 'webgpu'` over HTTPS or
-localhost for animation, blended transparency, scene instances, ocean and advanced passes.
+localhost for skeletal animation, blended transparency, multiple instances and advanced passes.
+WebGL 2 supports the same ocean controls and queries, and one rigid GLB instance
+with `setScene`. Use `receiveShadows: true` for the vessel shadow on the water.
+Model self-shadows, post-processing, SMAA and the standalone WebGPU pass require WebGPU.
 Applications provide their own models and HDR environments.
 
 The full Web SDK prepares large GLBs in a module worker. `setScene` also builds
@@ -45,7 +48,7 @@ are in `licenses/`. The generated package is private to prevent accidental publi
 
 ## 0.11.0 · Ocean
 
-The opt-in ocean shares the model camera, scene depth, lighting and post-processing.
+The opt-in ocean shares the model camera, scene depth and lighting.
 Set time in seconds before sampling or drawing. Heights are world-space Y values.
 
 ```js

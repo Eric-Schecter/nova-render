@@ -33,4 +33,18 @@ const result = {
 }
 await mkdir('docs/public/generated', { recursive: true })
 await writeFile('docs/public/generated/ocean.json', JSON.stringify(result))
+async function webgl(prefix) {
+  const { glsl } = await compile('#define NOVA_WEBGL2 1\n' + source, {
+    glslOnly: true,
+    vertexEntry: prefix + 'VS',
+    fragmentEntry: prefix + 'PS',
+  })
+  return glsl
+}
+const gl = {
+  water: await webgl('Ocean'),
+  sky: await webgl('OceanSky'),
+  query: await webgl('OceanQuery'),
+}
+await writeFile('docs/public/generated/ocean-webgl2.json', JSON.stringify(gl))
 console.log('Ocean surface, sky, depth, shadow caster and world queries generated')

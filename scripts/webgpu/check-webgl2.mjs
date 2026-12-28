@@ -137,7 +137,7 @@ try {
         check(contexts.includes(expected), 'Missing canvas context for ' + name)
         const caps = renderer.getCapabilities()
         check(caps.backend === expected && caps.models, 'Wrong backend or missing model support')
-        check(caps.ocean === (expected === 'webgpu'), 'Wrong ocean support')
+        check(caps.ocean && renderer.getOceanCapabilities().supported, 'Wrong ocean support')
         check(
           !!caps.fallbackReason === (expected === 'webgl2' && backend !== 'webgl2'),
           'Incorrect fallback reason for ' + name,

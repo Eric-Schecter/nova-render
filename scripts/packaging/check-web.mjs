@@ -41,17 +41,24 @@ execFileSync(process.execPath, [join(sdk, 'bin/copy-assets.mjs'), '--out', 'publ
 // Older releases predate the WebGL 2 backend. Test installed and copied assets,
 // never the development server or a shader left over in docs/public/generated.
 const webgl2 = existsSync(join(sdk, 'src/WebGL2Renderer.js'))
+const oceanGL = existsSync(join(sdk, 'src/WebGL2Ocean.js'))
 if (core && existsSync(join(sdk, 'src/GeometryWorker.js')))
   throw Error('Core package contains the file-import worker')
 if (webgl2) {
   const dir = join(work, 'public/nova')
   const { assets } = JSON.parse(readFileSync(join(dir, 'manifest.json')))
-  for (const file of ['triangle.json', 'model-webgl2.json']) {
+  const files = ['triangle.json', 'model-webgl2.json']
+  if (oceanGL) files.push('ocean-webgl2.json')
+  for (const file of files) {
     const bytes = readFileSync(join(dir, file))
     if (createHash('sha256').update(bytes).digest('hex') !== assets[file])
       throw Error('Missing or mismatched packaged shader: ' + file)
     const shader = JSON.parse(bytes)
-    for (const stages of file === 'triangle.json' ? [shader.glsl] : [shader, shader.sky])
+    const programs = file === 'triangle.json' ? [shader.glsl] : [shader.water ?? shader, shader.sky]
+    if (file === 'ocean-webgl2.json') programs.push(shader.query)
+    if (oceanGL && file === 'model-webgl2.json')
+      programs.push({ vert: shader.vert, frag: shader.casterFrag })
+    for (const stages of programs)
       if (!stages?.vert?.includes('#version 300 es') || !stages?.frag?.includes('#version 300 es'))
         throw Error('Missing GLSL ES 3.00 stages: ' + file)
   }
