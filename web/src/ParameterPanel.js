@@ -295,7 +295,7 @@ export function attachParameterPanel(
       renderer.append(label)
       fields.set('aaMethod', { input: select })
     }
-    if (current.camera) {
+    if (current.camera && adapter.getRenderMode) {
       const renderer = group('Renderer'),
         label = document.createElement('label'),
         select = document.createElement('select')

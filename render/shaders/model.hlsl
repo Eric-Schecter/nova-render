@@ -126,7 +126,20 @@ struct PackedInstanceData
     float4 emissive;
     float4 uv;
 };
-#if defined(NOVA_PACKED_SHADOW_NODES)
+#if defined(NOVA_WEBGL2)
+// ES 3.0 has no storage buffers. Each row holds the same twelve float4s
+// as a packed material record, fetched without filtering or normalization.
+[[vk::binding(14, 0)]] Texture2D<float4> materialRows : register(t11);
+PackedInstanceData packedInstance(uint index)
+{
+    float4 row[12];
+    [unroll] for (uint i = 0; i < 12; ++i)
+        row[i] = materialRows.Load(int3(i, index, 0));
+    PackedInstanceData p = {{row[0], row[1], row[2], row[3]}, {row[4], row[5], row[6], row[7]},
+                            row[8], row[9], row[10], row[11]};
+    return p;
+}
+#elif defined(NOVA_PACKED_SHADOW_NODES)
 // Metal refit jobs can pack four BVH nodes into one instance. Expose the
 // same binding in 16-byte rows so mixed static and animated meshes coexist.
 [[vk::binding(14, 0)]] StructuredBuffer<float4> sceneRows : register(t11);
@@ -159,9 +172,18 @@ InstanceData loadInstance(uint index)
 
 float3 encodeDisplayRGB(float3 color);
 float3 diagnosticLinear(float3 color);
+bool hasRasterGlobals()
+{
+#if defined(NOVA_WEBGL2)
+    // The GL forward pass binds only material rows, no scene lights or BVH.
+    return false;
+#else
+    return irradiance[3].w > .5;
+#endif
+}
 float3 applyFog(float3 color, float3 position)
 {
-    if (irradiance[3].w < .5)
+    if (!hasRasterGlobals())
         return color;
     InstanceData globals = loadInstance(uint(irradiance[3].w) - 1);
     float        mode    = globals.baseColor.w;
@@ -424,7 +446,7 @@ float shadowSamplePhase()
 }
 float sceneVisibility(float3 position, float3 normal, float3 light, float softness, float2 blue = -1, uint extra = 0)
 {
-    if (irradiance[3].w < .5)
+    if (!hasRasterGlobals())
         return 1;
     uint         header   = uint(irradiance[3].w) - 1;
     InstanceData settings = loadInstance(header);
@@ -523,6 +545,14 @@ uint rasterOtherEndpoint(uint id, float2 primitive)
 #ifdef NOVA_VISIBLE_INSTANCE_INDICES
 [[vk::binding(35, 0)]] StructuredBuffer<uint> visibleInstances : register(t35);
 #endif
+#ifdef NOVA_WEBGL2
+VertexOut VSMain(float4 position : POSITION, float4 normal : NORMAL, float4 uv : TEXCOORD0,
+                 float4 uv1 : TEXCOORD1, float4 color : COLOR, float3 endpoint : TEXCOORD2)
+{
+    Vertex v = {position, normal, uv, uv1, color};
+    const bool scene = false;
+    InstanceData instance = (InstanceData)0;
+#else
 VertexOut VSMain(uint id : SV_VertexID, uint instanceId : SV_InstanceID)
 {
 #ifdef NOVA_D3D12
@@ -540,6 +570,7 @@ VertexOut VSMain(uint id : SV_VertexID, uint instanceId : SV_InstanceID)
         instance = loadInstance(instanceId);
     float  palette       = scene ? instance.normalMatrix._m03 : 1;
     Vertex v             = skinVertex(id, uint(max(0, palette - 1)), palette > .5);
+#endif
     uint   materialIndex = uint(max(1, v.position.w)) - 1;
     v.position.w         = 1;
     if (scene)
@@ -559,10 +590,14 @@ VertexOut VSMain(uint id : SV_VertexID, uint instanceId : SV_InstanceID)
         float4 other = v.position;
         if (v.uv1.w > 1.5)
         {
+#ifdef NOVA_WEBGL2
+            other = float4(endpoint, 1);
+#else
             other = float4(skinVertex(rasterOtherEndpoint(id, v.uv1.zw), uint(max(0, palette - 1)),
                                      palette > .5).position.xyz, 1);
             if (scene)
                 other = mul(instance.world, other);
+#endif
         }
         o.position = expandRasterPrimitive(o.position, mul(viewProjection, other), v.uv1.zw);
         o.winding = 0;
@@ -931,6 +966,13 @@ SamplerState modelImageSampler : register(s0, space3);
 #ifdef NOVA_VULKAN_MATERIAL_TABLE
 [[vk::binding(2, 3)]] StructuredBuffer<uint> materialTextureIndices;
 #endif
+// Tangent reconstruction assumes a screen-space Y axis increasing downward.
+// OpenGL fragment derivatives follow its lower-left framebuffer origin.
+#ifdef NOVA_WEBGL2
+#define MODEL_DDY(value) (-ddy(value))
+#else
+#define MODEL_DDY(value) ddy(value)
+#endif
 SurfaceData sampleSurface(VertexOut input)
 {
 #ifdef NOVA_INDEXED_MATERIALS
@@ -989,7 +1031,7 @@ SurfaceData sampleSurface(VertexOut input)
     float4 baseSample = MODEL_MAP(baseTexture, 0).Sample(MODEL_SAMPLER, baseUV) * input.color;
     float3 base       = baseSample.rgb * baseFactor.rgb;
     float3 n          = normalize(input.normal);
-    float3 dp1 = ddx(input.worldPosition), dp2 = ddy(input.worldPosition);
+    float3 dp1 = ddx(input.worldPosition), dp2 = MODEL_DDY(input.worldPosition);
     if (input.generatedNormal > .5)
     {
         float3 face = cross(dp1, dp2);
@@ -1001,7 +1043,7 @@ SurfaceData sampleSurface(VertexOut input)
     }
     float3 coatNormal = n;
     CoatUVs coatUV = clearcoatUVs(materialRecord, input.uv, input.uv1);
-    float2 coatDX = ddx(coatUV.normal), coatDY = ddy(coatUV.normal);
+    float2 coatDX = ddx(coatUV.normal), coatDY = MODEL_DDY(coatUV.normal);
     float2 strengthDX = ddx(coatUV.strength), strengthDY = ddy(coatUV.strength);
     float2 roughDX = ddx(coatUV.roughness), roughDY = ddy(coatUV.roughness);
     if (clearcoat.x > 0)
@@ -1025,7 +1067,7 @@ SurfaceData sampleSurface(VertexOut input)
     float2 normalUV = independentTextureUV(materialRecord, input.uv, 1u);
     float2 normalUVScale = lightDirection.w > .5 ? materialRecord.uv.xy : 1;
     float2 normalAtlasUV = lightDirection.w > .5 ? frac(normalUV) * normalUVScale + materialRecord.uv.zw : normalUV;
-    float2 duv1 = ddx(normalUV), duv2 = ddy(normalUV);
+    float2 duv1 = ddx(normalUV), duv2 = MODEL_DDY(normalUV);
     bool independentMR = (uint(materialRecord.normalMatrix[3][2]) & 2u) != 0;
     float2 mrUV = independentMR
       ? frac(independentTextureUV(materialRecord, input.uv, 2u)) * materialRecord.uv.xy + materialRecord.uv.zw : uv;
@@ -1056,7 +1098,7 @@ SurfaceData sampleSurface(VertexOut input)
         n = (basis > 1e-20 && dot(perturbed, perturbed) > 1e-12) ? normalize(perturbed) : n;
         mr = MODEL_MAP(materialTexture, 2).SampleGrad(MODEL_SAMPLER, mrUV, mrDX, mrDY);
     }
-    bool useMirrorRoughness = irradiance[1].w > .5 && irradiance[3].w > .5
+    bool useMirrorRoughness = irradiance[1].w > .5 && hasRasterGlobals()
                                && loadInstance(uint(irradiance[3].w) - 1).world._m13 > .5;
     float metallic = saturate(mr.b * matFactor.x);
     float roughness = clamp(mr.g * matFactor.y, useMirrorRoughness ? .02 : .06, 1);
@@ -1098,6 +1140,7 @@ SurfaceData sampleSurface(VertexOut input)
     result.emissive = MODEL_MAP(emissiveTexture, 4).Sample(MODEL_SAMPLER, emissionUV).rgb * emissionFactor.rgb;
 #undef MODEL_MAP
 #undef MODEL_SAMPLER
+#undef MODEL_DDY
     return result;
 }
 float hybridVisibility(SurfaceData s, uint index)
@@ -1297,7 +1340,7 @@ float3 rectangleDirectLight(InstanceData light, SurfaceData s, float3 v, float c
 
 InstanceData toonSettings(uint materialIndex)
 {
-    if (materialIndex == 0 || irradiance[3].w < .5)
+    if (materialIndex == 0 || !hasRasterGlobals())
         return (InstanceData)0;
     uint globalsIndex = uint(irradiance[3].w) - 1;
     InstanceData globals = loadInstance(globalsIndex);
@@ -1341,7 +1384,7 @@ float3 surfaceRadiance(SurfaceData s, float3 raySpecular, float reflectionMix, f
     float  coatTransmission = clearcoatTransmission(s, v);
     bool   collection = false;
     uint   header     = 0;
-    if (irradiance[3].w > .5)
+    if (hasRasterGlobals())
     {
         header     = uint(irradiance[3].w) - 1;
         collection = loadInstance(header).uv.w > .5;

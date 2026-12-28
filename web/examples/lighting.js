@@ -8,17 +8,20 @@ export async function showLighting(
   shaderDirectory,
   camera,
   {
+    backend = 'auto',
+    clearColor,
     onChange,
     onError,
     light = { direction: [-1, 1.6, 2], color: [1, 3.2 / 3.5, 0.8], intensity: 3.5 },
   } = {},
 ) {
   const renderer = instrumentRenderer(
-    await Nova.createRenderer({ canvas, shaderDirectory }),
+    await Nova.createRenderer({ canvas, shaderDirectory, backend }),
     canvas,
   )
   try {
     await renderer.loadModel(modelURL)
+    if (clearColor) renderer.setClearColor(clearColor)
     renderer.setLighting('pbr')
     renderer.setDirectionalLight(light)
     renderer.setCamera(camera)

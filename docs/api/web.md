@@ -24,17 +24,39 @@ The runnable source is `web/examples/triangle.js`; the documentation executes an
 
 ## Browser backends
 
-The current source build supports automatic fallback in the [triangle example](../examples/triangle). Use a matching `triangle.json` from the same build. Older packages only contain WGSL.
+Compare backends in [Triangle](../examples/triangle), [Model loading](../examples/damaged-helmet), [Lighting](../examples/lighting) and [Skybox and environment lighting](../examples/environment). Deploy `triangle.json` and `model-webgl2.json` from the same build as the JavaScript. Older packages only contain WGSL.
 
 | `backend` | Selection |
 | --- | --- |
 | `auto` (default) | Try WebGPU first. If WebGPU, its adapter, device or canvas context is unavailable, try WebGL 2. |
-| `webgpu` | Require WebGPU. Use this for models, ocean and other advanced features. |
-| `webgl2` | Require WebGL 2. Supports triangle shaders, clear color, render scale, viewport and the background panel. |
+| `webgpu` | Require WebGPU. Use for animation, scenes with multiple instances, transparency, ocean and advanced passes. |
+| `webgl2` | Require WebGL 2. Supports the triangle, static GLB models, unlit and forward PBR, directional light, HDR environments and orbit controls. |
 
 `renderer.getBackend()` returns `webgpu` or `webgl2`. Check `renderer.getCapabilities()` for `models`, `ocean` and `fallbackReason`. The reason is empty when no fallback occurred. Both backends failing rejects the creation promise. Applications can show a static image in that case.
 
 Selection happens at creation. Shader errors, unsupported features and device loss propagate to the caller. To switch APIs after creation, dispose the renderer and use a fresh canvas.
+
+## Static models on both backends
+
+Use the full Web SDK for GLB file import. The same call sequence works on both backends.
+
+```js
+const renderer = await Nova.createRenderer({ canvas, shaderDirectory: '/generated/' })
+await renderer.loadModel('/models/DamagedHelmet.glb')
+renderer.setLighting('pbr')
+renderer.setDirectionalLight({
+  direction: [-1, 1.6, 2], color: [1, 3.2 / 3.5, 0.8], intensity: 3.5,
+})
+renderer.setCamera({ yaw: 20, pitch: 5, distance: 3.6, exposure: 1 })
+await renderer.drawFrame()
+renderer.enableOrbitControls()
+renderer.enableParameterPanel()
+// Call renderer.dispose() on teardown.
+```
+
+The WebGL 2 path uses the same GLB importer, material records, camera and HLSL as WebGPU. It supports multiple material slots, runtime `getMaterials()` and `setMaterial()`, opaque and alpha-masked surfaces, double-sided materials, metallic-roughness, normals, occlusion and emission. Use `loadEnvironment()` with a prefiltered Nova environment to add image-based lighting.
+
+WebGL 2 rejects animated models, alpha blending, transmission and toon lighting. Its forward pass has no shadow BVH, deferred rendering, post-processing or selectable AA. Check `getMaterialCapabilities()` and `getRasterCapabilities()` before offering controls. The Core package omits file import.
 
 ## Methods
 
@@ -45,13 +67,13 @@ Selection happens at creation. Shader errors, unsupported features and device lo
 - `waitIdle()`: waits for submitted GPU work.
 - `dispose()`: releases the context and resources. Repeated disposal is safe; drawing afterwards is invalid.
 
-Await asynchronous operations. Loading and drawing are serialized per instance; wait for loading before editing dependent settings. Compilation, pipeline and device-loss errors reach the caller. This supports triangles and embedded, opaque multi-material GLB models, including skeletal animation. See [Scene instances](./scene) and [Materials](./materials) for the formal model APIs.
+Await asynchronous operations and wait for loading before editing dependent settings. Compilation, pipeline and device-loss errors reach the caller. See [Scene instances](./scene) and [Materials](./materials) for the model APIs.
 
 `loadModel`, `setCamera`, `getCamera` and `enableOrbitControls` provide [model and camera interaction](./model). `setLighting('unlit' / 'pbr')` defaults to unlit; `setDirectionalLight` / `getDirectionalLight` use `direction`, `color`, and `intensity`.
 
 `enableParameterPanel` / `disableParameterPanel` manage the optional [panel](./ui). `loadEnvironment` / `setEnvironment` / `getEnvironment` manage [HDR lighting](./environment). Controls redraw automatically and are disposed with the renderer.
 
-## Rendering
+## WebGPU rendering
 
 [Raster and ray tracing](./render-mode#web-usage) share parameter ranges with C++. The browser uses GPU compute BVH traversal, without WASM or dedicated hardware ray-query APIs. [Animation](./animation) currently supports raster rendering only.
 

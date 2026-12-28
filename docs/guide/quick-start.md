@@ -89,4 +89,4 @@ adb shell am start -n org.nova.render.helmet/org.nova.render.triangle.NovaActivi
 
 Install Node.js 22+, DXC and SPIRV-Cross. Run `npm ci` and `npm run docs:dev`. If necessary, set `NOVA_DXC_EXECUTABLE` and `NOVA_SPIRV_CROSS_EXECUTABLE` to the tools' absolute paths.
 
-`npm run docs:build` creates a static site with precompiled WGSL and a GLSL ES 3.00 variant for the [triangle](../examples/triangle). The other 3D examples require WebGPU over HTTPS or localhost. HLSL editing runs only on the local development server.
+`npm run docs:build` creates a static site with precompiled WGSL and GLSL ES 3.00. The triangle, static GLB models, [PBR lighting](../examples/lighting) and HDR environment examples can [fall back to WebGL 2](../api/web#browser-backends). Advanced examples require WebGPU over HTTPS or localhost. HLSL editing runs only on the local development server.

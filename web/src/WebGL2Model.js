@@ -1,0 +1,260 @@
+import { modelVertexFloats } from './ModelVertex.js'
+import { sceneUniforms } from './ModelData.js'
+import { materialMipmaps } from './TextureFiltering.js'
+import { fallbackEnvironment } from './EnvironmentData.js'
+import { link } from './WebGL2Program.js'
+
+// Same order as MaterialData.materialTextureKeys. SPIRV-Cross emits a second
+// sampler for unfiltered Load/GetDimensions calls on the same HLSL texture.
+const maps = [
+  'baseTexture',
+  'normalTexture',
+  'materialTexture',
+  'occlusionTexture',
+  'emissiveTexture',
+  'coatStrengthTexture',
+  'coatRoughnessTexture',
+  'coatNormalTexture',
+  'materialRows',
+]
+const cubeUnit = maps.length
+function bindProgram(gl, stages) {
+  const program = link(gl, stages)
+  try {
+    gl.useProgram(program)
+    const block = gl.getUniformBlockIndex(program, 'type_Scene')
+    if (
+      block === gl.INVALID_INDEX ||
+      gl.getActiveUniformBlockParameter(program, block, gl.UNIFORM_BLOCK_DATA_SIZE) !== 96 * 4
+    )
+      throw Error('Unexpected WebGL 2 model scene layout')
+    gl.uniformBlockBinding(program, block, 0)
+    const count = gl.getProgramParameter(program, gl.ACTIVE_UNIFORMS)
+    for (let i = 0; i < count; i++) {
+      const { name, type } = gl.getActiveUniform(program, i)
+      if (type !== gl.SAMPLER_2D && type !== gl.SAMPLER_CUBE) continue
+      const unit =
+        type === gl.SAMPLER_CUBE
+          ? cubeUnit
+          : name.includes('pathTexture')
+            ? 0
+            : maps.findIndex((map) => name.includes(map))
+      if (unit < 0) throw Error('Unknown WebGL 2 material sampler: ' + name)
+      gl.uniform1i(gl.getUniformLocation(program, name), unit)
+    }
+    return program
+  } catch (error) {
+    gl.deleteProgram(program)
+    throw error
+  } finally {
+    gl.useProgram(null)
+  }
+}
+
+// Keep incomplete replacements separate so failed uploads leave the last
+// working model in place. Handles are discarded on WebGL context loss.
+function resources(gl, create) {
+  const cleanup = []
+  function own(type) {
+    const handle = gl['create' + type]()
+    if (!handle) throw Error('WebGL 2 could not allocate ' + type)
+    cleanup.push(() => gl['delete' + type](handle))
+    return handle
+  }
+  function dispose() {
+    for (const release of cleanup.splice(0)) release()
+  }
+  try {
+    const result = create(own)
+    const error = gl.getError()
+    if (error !== gl.NO_ERROR) throw Error('WebGL 2 model upload failed: ' + error)
+    return { ...result, dispose }
+  } catch (error) {
+    dispose()
+    throw error
+  } finally {
+    gl.bindVertexArray(null)
+    gl.bindBuffer(gl.ARRAY_BUFFER, null)
+    gl.bindTexture(gl.TEXTURE_2D, null)
+    gl.bindTexture(gl.TEXTURE_CUBE_MAP, null)
+  }
+}
+
+function uploadModel(gl, data) {
+  return resources(gl, (own) => {
+    const { vertices, images, materialRecords } = data
+    const limit = gl.getParameter(gl.MAX_TEXTURE_SIZE)
+    if (images.some((im) => im.width > limit || im.height > limit))
+      throw Error('WebGL 2 model texture exceeds the device limit of ' + limit + ' pixels')
+    const vao = own('VertexArray')
+    gl.bindVertexArray(vao)
+    gl.bindBuffer(gl.ARRAY_BUFFER, own('Buffer'))
+    gl.bufferData(gl.ARRAY_BUFFER, vertices, gl.STATIC_DRAW)
+    for (let i = 0; i < 5; ++i) {
+      gl.enableVertexAttribArray(i)
+      gl.vertexAttribPointer(i, 4, gl.FLOAT, false, modelVertexFloats * 4, i * 16)
+    }
+    // Expanded line quads need the opposite endpoint. Avoid allocating this
+    // attribute for ordinary triangle meshes and points.
+    const count = vertices.length / modelVertexFloats
+    let ends
+    for (let i = 0; i < count; i++) {
+      const offset = i * modelVertexFloats
+      if (vertices[offset + 14] < 0.5 || vertices[offset + 15] < 1.5) continue
+      ends ??= new Float32Array(count * 3)
+      const corner = vertices[offset + 14] - 1
+      const other = (i - corner + (corner === 1 || corner >= 4 ? 0 : 1)) * modelVertexFloats
+      ends.set(vertices.subarray(other, other + 3), i * 3)
+    }
+    if (ends) {
+      gl.bindBuffer(gl.ARRAY_BUFFER, own('Buffer'))
+      gl.bufferData(gl.ARRAY_BUFFER, ends, gl.STATIC_DRAW)
+      gl.enableVertexAttribArray(5)
+      gl.vertexAttribPointer(5, 3, gl.FLOAT, false, 0, 0)
+    }
+    const ext = gl.getExtension('EXT_texture_filter_anisotropic')
+    const anisotropy = ext && Math.min(8, gl.getParameter(ext.MAX_TEXTURE_MAX_ANISOTROPY_EXT))
+    const textures = images.map((image, slot) => {
+      const texture = own('Texture')
+      const target = gl.TEXTURE_2D
+      gl.bindTexture(target, texture)
+      const format = slot === 0 || slot === 4 ? gl.SRGB8_ALPHA8 : gl.RGBA8
+      const gpuMips = image.pixels && image.width * image.height >= 2048 * 2048
+      const levels = gpuMips ? [image] : materialMipmaps(image, slot)
+      gl.texStorage2D(
+        target,
+        1 + Math.floor(Math.log2(Math.max(image.width, image.height))),
+        format,
+        image.width,
+        image.height,
+      )
+      for (const [index, level] of levels.entries()) {
+        gl.texSubImage2D(
+          target,
+          index,
+          0,
+          0,
+          level.width,
+          level.height,
+          gl.RGBA,
+          gl.UNSIGNED_BYTE,
+          level.pixels,
+        )
+      }
+      if (gpuMips) gl.generateMipmap(target)
+      gl.texParameteri(target, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR)
+      if (ext) gl.texParameterf(target, ext.TEXTURE_MAX_ANISOTROPY_EXT, anisotropy)
+      return texture
+    })
+    const rows = own('Texture')
+    gl.bindTexture(gl.TEXTURE_2D, rows)
+    gl.texImage2D(
+      gl.TEXTURE_2D,
+      0,
+      gl.RGBA32F,
+      12,
+      materialRecords.length / 48,
+      0,
+      gl.RGBA,
+      gl.FLOAT,
+      materialRecords,
+    )
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST)
+    textures.push(rows)
+    return { vao, count, textures }
+  })
+}
+
+function uploadEnvironment(gl, environment) {
+  return resources(gl, (own) => {
+    function cube(mips) {
+      const texture = own('Texture')
+      const target = gl.TEXTURE_CUBE_MAP
+      gl.bindTexture(target, texture)
+      gl.texStorage2D(target, mips.length, gl.RGBA16F, mips[0].size, mips[0].size)
+      for (const [level, { size, pixels }] of mips.entries()) {
+        const face = size * size * 4
+        const values = new Uint16Array(pixels.buffer, pixels.byteOffset, 6 * face)
+        for (let i = 0; i < 6; i++)
+          gl.texSubImage2D(
+            gl.TEXTURE_CUBE_MAP_POSITIVE_X + i,
+            level,
+            0,
+            0,
+            size,
+            size,
+            gl.RGBA,
+            gl.HALF_FLOAT,
+            values,
+            i * face,
+          )
+      }
+      gl.texParameteri(target, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR)
+      return texture
+    }
+    const { mips, backgroundMips = mips } = environment || fallbackEnvironment
+    const lighting = cube(mips)
+    return { lighting, background: backgroundMips === mips ? lighting : cube(backgroundMips) }
+  })
+}
+
+export function createWebGL2ModelPass(gl, shaders) {
+  const program = bindProgram(gl, shaders)
+  let sky, model, cubes
+  const uniform = gl.createBuffer()
+  if (!uniform) {
+    gl.deleteProgram(program)
+    throw Error('WebGL 2 could not allocate scene uniforms')
+  }
+  gl.bindBuffer(gl.UNIFORM_BUFFER, uniform)
+  gl.bufferData(gl.UNIFORM_BUFFER, 96 * 4, gl.DYNAMIC_DRAW)
+  gl.bindBuffer(gl.UNIFORM_BUFFER, null)
+  return {
+    setModel(data) {
+      const next = uploadModel(gl, data)
+      model?.dispose()
+      model = next
+    },
+    setEnvironment(environment) {
+      if (environment) sky ??= bindProgram(gl, shaders.sky)
+      const next = uploadEnvironment(gl, environment)
+      cubes?.dispose()
+      cubes = next
+    },
+    draw(data, camera, aspect, lighting, light, environment, settings) {
+      const values = sceneUniforms(data, camera, aspect, lighting, light, environment, settings)
+      values[35] = 2 // Single model with material records, as in ModelView.draw().
+      values[75] = 0 // No raster globals or shadow BVH.
+      gl.bindBufferBase(gl.UNIFORM_BUFFER, 0, uniform)
+      gl.bufferSubData(gl.UNIFORM_BUFFER, 0, values)
+      model.textures.forEach((texture, unit) => {
+        gl.activeTexture(gl.TEXTURE0 + unit)
+        gl.bindTexture(gl.TEXTURE_2D, texture)
+      })
+      gl.activeTexture(gl.TEXTURE0 + cubeUnit)
+      if (environment && settings.showBackground) {
+        gl.disable(gl.DEPTH_TEST)
+        gl.useProgram(sky)
+        gl.bindTexture(gl.TEXTURE_CUBE_MAP, cubes.background)
+        gl.drawArrays(gl.TRIANGLES, 0, 3)
+      }
+      gl.bindTexture(gl.TEXTURE_CUBE_MAP, cubes.lighting)
+      gl.enable(gl.DEPTH_TEST)
+      gl.useProgram(program)
+      gl.bindVertexArray(model.vao)
+      gl.drawArrays(gl.TRIANGLES, 0, model.count)
+      gl.bindVertexArray(null)
+      gl.useProgram(null)
+      gl.disable(gl.DEPTH_TEST)
+      gl.activeTexture(gl.TEXTURE0)
+    },
+    dispose() {
+      model?.dispose()
+      cubes?.dispose()
+      gl.deleteBuffer(uniform)
+      gl.deleteProgram(program)
+      if (sky) gl.deleteProgram(sky)
+    },
+  }
+}

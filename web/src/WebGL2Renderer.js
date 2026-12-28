@@ -1,4 +1,14 @@
-import { copyViewport, resolveViewport } from './Camera.js'
+import { cameraFromOrbit, copyViewCamera, copyViewport, resolveViewport } from './Camera.js'
+import { validateCamera } from './ModelData.js'
+import { modelTriangleFloats } from './ModelVertex.js'
+import { loadSingleModel } from './GeometryLoader.js'
+import { materialCapabilities, packMaterials, validateMaterial } from './MaterialData.js'
+import { copyDirectionalLight, defaultDirectionalLight } from './Lighting.js'
+import { copyEnvironment, defaultEnvironment, loadEnvironmentFile } from './EnvironmentData.js'
+import { copyRasterSettings, defaultRasterSettings, rasterCapabilities } from './RasterPipeline.js'
+import { attachRendererOrbit } from './OrbitControls.js'
+import { createWebGL2ModelPass } from './WebGL2Model.js'
+import { link } from './WebGL2Program.js'
 import { attachParameterPanel } from './ParameterPanel.js'
 import {
   copyClearColor,
@@ -7,47 +17,23 @@ import {
   validateRenderScale,
 } from './RendererCommon.js'
 
-const unsupported = 'WebGL 2 currently supports the triangle only. This feature requires WebGPU.'
+const unsupported =
+  'WebGL 2 supports triangles and static forward models. This feature requires WebGPU.'
 
-export function createWebGL2Renderer(canvas, powerPreference, fallbackReason = '') {
+export function createWebGL2Renderer(
+  canvas,
+  powerPreference,
+  fallbackReason = '',
+  shaderDirectory,
+) {
   const gl = canvas.getContext('webgl2', {
     alpha: false,
     antialias: false,
-    depth: false,
+    depth: true,
     powerPreference,
   })
   if (!gl) throw Error('Cannot create a WebGL 2 canvas context')
-  return new WebGL2Renderer(canvas, gl, fallbackReason)
-}
-
-function link(gl, { vert, frag }) {
-  const program = gl.createProgram()
-  if (!program) throw Error('Unable to allocate WebGL 2 program')
-  try {
-    for (const [type, source, label] of [
-      [gl.VERTEX_SHADER, vert, 'vertex'],
-      [gl.FRAGMENT_SHADER, frag, 'fragment'],
-    ]) {
-      const shader = gl.createShader(type)
-      if (!shader) throw Error('Unable to allocate WebGL 2 shader')
-      try {
-        gl.shaderSource(shader, source)
-        gl.compileShader(shader)
-        if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS))
-          throw Error('GLSL ' + label + ' shader failed: ' + gl.getShaderInfoLog(shader))
-        gl.attachShader(program, shader)
-      } finally {
-        gl.deleteShader(shader)
-      }
-    }
-    gl.linkProgram(program)
-    if (!gl.getProgramParameter(program, gl.LINK_STATUS))
-      throw Error('GLSL link failed: ' + gl.getProgramInfoLog(program))
-    return program
-  } catch (error) {
-    gl.deleteProgram(program)
-    throw error
-  }
+  return new WebGL2Renderer(canvas, gl, fallbackReason, shaderDirectory)
 }
 
 // Wait without blocking the browser's main thread in gl.finish().
@@ -60,7 +46,10 @@ async function waitForFrame(gl) {
       const result = gl.clientWaitSync(fence, 0, 0)
       if (result === gl.WAIT_FAILED || gl.isContextLost()) throw Error('WebGL 2 fence failed')
       if (result !== gl.TIMEOUT_EXPIRED) return
-      await new Promise((resolve) => setTimeout(resolve, 1))
+      // Long sequences of nested timers get clamped to 4 ms. Poll on a
+      // delayed scheduler task where available, still yielding between checks.
+      if (globalThis.scheduler?.postTask) await scheduler.postTask(() => {}, { delay: 1 })
+      else await new Promise((resolve) => setTimeout(resolve, 1))
     }
   } finally {
     gl.deleteSync(fence)
@@ -74,6 +63,20 @@ class WebGL2Renderer {
   #limit
   #program
   #stages
+  #shaderURL
+  #modelShaders
+  #modelPass
+  #model
+  #modelURL
+  #lighting = 'unlit'
+  #light = defaultDirectionalLight()
+  #raster = defaultRasterSettings()
+  #environment
+  #environmentURL
+  #environmentSettings = defaultEnvironment()
+  #camera = { yaw: 0, pitch: 0, distance: 3.6, exposure: 1, target: [0, 0, 0] }
+  #viewCamera
+  #orbitControls
   #clear = [0.025, 0.035, 0.055, 1]
   #scale = 1
   #viewport = null
@@ -83,12 +86,14 @@ class WebGL2Renderer {
   #lost = (event) => {
     event.preventDefault()
     this.#program = undefined
+    this.#modelPass = undefined
   }
 
-  constructor(canvas, gl, fallbackReason) {
+  constructor(canvas, gl, fallbackReason, shaderDirectory) {
     this.#canvas = canvas
     this.#gl = gl
     this.#fallbackReason = fallbackReason
+    this.#shaderURL = shaderDirectory.replace(/\/?$/, '/') + 'model-webgl2.json'
     this.#limit = Math.min(
       gl.getParameter(gl.MAX_RENDERBUFFER_SIZE),
       ...gl.getParameter(gl.MAX_VIEWPORT_DIMS),
@@ -119,7 +124,7 @@ class WebGL2Renderer {
     return {
       backend: this.getBackend(),
       fallbackReason: this.#fallbackReason,
-      models: false,
+      models: true,
       ocean: false,
       rayTracing: false,
       pathTracing: false,
@@ -139,25 +144,127 @@ class WebGL2Renderer {
   }
   getRasterCapabilities() {
     this.#check()
-    return { forward: false, deferred: false, gBuffer: false, reason: unsupported }
+    return { ...rasterCapabilities(false), materialDeferredRequired: false, reason: unsupported }
   }
-  async loadModel() {
-    throw Error(unsupported)
+  getMaterialCapabilities() {
+    this.#check()
+    return { ...materialCapabilities(), blend: false, maskShadows: false, transparency: 'none' }
+  }
+  #pass() {
+    if (!this.#modelPass) {
+      const pass = createWebGL2ModelPass(this.#gl, this.#modelShaders)
+      try {
+        pass.setEnvironment(this.#environment)
+        if (this.#model) pass.setModel(this.#model)
+        this.#modelPass = pass
+      } catch (e) {
+        pass.dispose()
+        throw e
+      }
+    }
+    return this.#modelPass
+  }
+  #validateModel(data) {
+    if (data.animation) throw Error('Animated GLB models require WebGPU')
+    if (data.hasTransmission || data.materials.some((m) => m.alphaMode === 'BLEND'))
+      throw Error('Blended and transmissive GLB materials require WebGPU')
+    if (data.materials.some((m) => m.lighting && m.lighting !== 'PBR'))
+      throw Error('Toon materials require WebGPU')
+  }
+  loadModel(url, { materialVariant } = {}) {
+    return this.#enqueue(async () => {
+      const data = await loadSingleModel(url, { materialVariant })
+      this.#check()
+      this.#validateModel(data)
+      if (!this.#modelShaders) {
+        const response = await fetch(this.#shaderURL)
+        if (!response.ok) throw Error('Missing WebGL 2 model shaders: ' + this.#shaderURL)
+        this.#modelShaders = await response.json()
+        this.#check()
+      }
+      this.#pass().setModel(data)
+      this.#model = data
+      this.#modelURL = url
+      if (this.#program) this.#gl.deleteProgram(this.#program)
+      this.#program = this.#stages = undefined
+      this.#panel?.refresh()
+      return { triangles: data.vertices.length / modelTriangleFloats }
+    })
+  }
+  getMaterials(assetId = '') {
+    this.#check()
+    if (!this.#model || assetId) throw Error('No model material slots')
+    return structuredClone(this.#model.materials)
+  }
+  setMaterial(slot, material, assetId = '') {
+    material = validateMaterial(material)
+    return this.#enqueue(() => {
+      if (
+        !this.#model ||
+        assetId ||
+        !Number.isInteger(slot) ||
+        slot < 0 ||
+        slot >= this.#model.materials.length
+      )
+        throw Error('Unknown model material slot')
+      const data = { ...this.#model, materials: [...this.#model.materials] }
+      data.materials[slot] = material
+      this.#validateModel(data)
+      packMaterials(data)
+      this.#pass().setModel(data)
+      this.#model = data
+    })
   }
   async setScene() {
     throw Error(unsupported)
   }
-  async loadEnvironment() {
-    throw Error(unsupported)
+  loadEnvironment(url) {
+    return this.#enqueue(async () => {
+      const environment = url ? await loadEnvironmentFile(url) : null
+      this.#check()
+      this.#modelPass?.setEnvironment(environment)
+      this.#environment = environment
+      this.#environmentURL = url
+      this.#panel?.refresh()
+    })
+  }
+  setEnvironment(value) {
+    this.#check()
+    this.#environmentSettings = copyEnvironment(value)
+    this.#panel?.refresh()
+  }
+  getEnvironment() {
+    this.#check()
+    return { ...this.#environmentSettings }
   }
   setOcean() {
     throw Error(unsupported)
   }
-  setLighting() {
-    throw Error(unsupported)
+  setLighting(mode) {
+    this.#check()
+    if (mode !== 'unlit' && mode !== 'pbr')
+      throw Error('Invalid lighting mode: expected unlit or pbr')
+    this.#lighting = mode
+    this.#panel?.refresh()
   }
-  setRasterSettings() {
-    throw Error(unsupported)
+  setDirectionalLight(light) {
+    this.#check()
+    this.#light = copyDirectionalLight(light)
+    this.#panel?.refresh()
+  }
+  getDirectionalLight() {
+    this.#check()
+    return copyDirectionalLight(this.#light)
+  }
+  getRasterSettings() {
+    this.#check()
+    return { ...this.#raster }
+  }
+  setRasterSettings(value) {
+    this.#check()
+    const next = copyRasterSettings({ ...this.#raster, ...value })
+    if (next.pipeline !== 'forward') throw Error(unsupported)
+    this.#raster = next
   }
   setPostProcessing() {
     throw Error(unsupported)
@@ -186,6 +293,10 @@ class WebGL2Renderer {
       if (this.#program) this.#gl.deleteProgram(this.#program)
       this.#program = next
       this.#stages = stages
+      this.#modelPass?.dispose()
+      this.#modelPass = this.#model = this.#modelURL = undefined
+      this.#environment = this.#environmentURL = undefined
+      this.#panel?.refresh()
     })
   }
   getClearColor() {
@@ -214,22 +325,72 @@ class WebGL2Renderer {
     this.#check()
     return this.#viewport && { ...this.#viewport }
   }
+  getCamera() {
+    this.#check()
+    return { ...this.#camera, target: [...this.#camera.target] }
+  }
+  setCamera(value) {
+    this.#check()
+    const camera = { ...this.#camera, ...value }
+    validateCamera(camera)
+    this.#camera = { ...camera, target: [...(camera.target || [0, 0, 0])] }
+    this.#viewCamera = undefined
+    this.#orbitControls?.resetView()
+    this.#panel?.refresh()
+  }
+  getViewCamera() {
+    this.#check()
+    return copyViewCamera(this.#viewCamera || cameraFromOrbit(this.#camera))
+  }
+  setViewCamera(value) {
+    this.#check()
+    if (!value || typeof value !== 'object' || Array.isArray(value))
+      throw Error('Camera settings must be an object')
+    this.#viewCamera = copyViewCamera({ ...this.getViewCamera(), ...value })
+    this.disableOrbitControls()
+  }
+  enableOrbitControls(options = {}) {
+    this.#check()
+    this.disableOrbitControls()
+    const controls = attachRendererOrbit(this.#canvas, this, options, (camera) => {
+      this.#viewCamera = camera
+    })
+    this.#orbitControls = controls
+    return () => {
+      if (this.#orbitControls === controls) this.disableOrbitControls()
+    }
+  }
+  disableOrbitControls() {
+    this.#orbitControls?.dispose()
+    this.#orbitControls = undefined
+  }
   drawFrame(onSubmitted) {
     return this.#enqueue(async () => {
-      if (!this.#stages) throw Error('Call setShader first')
+      if (!this.#model && !this.#stages) throw Error('Call setShader or loadModel first')
       const size = resizeCanvas(this.#canvas, this.#scale, this.#limit)
       if (!size) return 'skipped'
       const v = resolveViewport(this.#viewport, size.width, size.height)
       if (!v.width || !v.height) return 'skipped'
       const gl = this.#gl
-      // Context restoration invalidates linked programs. Keep the last good source.
-      this.#program ??= link(gl, this.#stages)
       gl.viewport(v.x, size.height - v.y - v.height, v.width, v.height)
       gl.clearColor(...this.#clear)
-      gl.clear(gl.COLOR_BUFFER_BIT)
-      gl.useProgram(this.#program)
-      gl.drawArrays(gl.TRIANGLES, 0, 3)
-      gl.useProgram(null)
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
+      if (this.#model) {
+        this.#pass().draw(
+          this.#model,
+          this.getViewCamera(),
+          v.width / v.height,
+          this.#lighting,
+          this.#light,
+          this.#environment,
+          this.#environmentSettings,
+        )
+      } else {
+        this.#program ??= link(gl, this.#stages)
+        gl.useProgram(this.#program)
+        gl.drawArrays(gl.TRIANGLES, 0, 3)
+        gl.useProgram(null)
+      }
       const error = gl.getError()
       if (error !== gl.NO_ERROR) throw Error('WebGL 2 draw failed: ' + error)
       onSubmitted?.()
@@ -244,12 +405,25 @@ class WebGL2Renderer {
   }
   enableParameterPanel(options = {}) {
     this.#check()
-    if (options.models?.length || options.environments?.length) throw Error(unsupported)
     this.disableParameterPanel()
     const panel = attachParameterPanel(
       this.#canvas,
       {
-        getMode: () => ({ renderMode: 'raster' }),
+        getMode: () => ({
+          renderMode: 'raster',
+          camera: !!this.#model,
+          lighting: !!this.#model && this.#lighting === 'pbr',
+          environment: !!this.#environment,
+        }),
+        getAssets: () => ({ model: this.#modelURL, environment: this.#environmentURL }),
+        loadModel: (url) => this.loadModel(url),
+        loadEnvironment: (url) => this.loadEnvironment(url),
+        getCamera: () => this.getCamera(),
+        setCamera: (value) => this.setCamera(value),
+        getLight: () => this.getDirectionalLight(),
+        setLight: (value) => this.setDirectionalLight(value),
+        getEnvironment: () => this.getEnvironment(),
+        setEnvironment: (value) => this.setEnvironment(value),
         getClear: () => this.getClearColor(),
         setClear: (value) => this.setClearColor(value),
         drawFrame: () => this.drawFrame(),
@@ -270,6 +444,9 @@ class WebGL2Renderer {
     if (this.#disposed) return
     this.#disposed = true
     this.disableParameterPanel()
+    this.disableOrbitControls()
+    this.#modelPass?.dispose()
+    this.#modelPass = this.#modelShaders = this.#model = this.#environment = undefined
     this.#canvas.removeEventListener('webglcontextlost', this.#lost)
     if (this.#program) this.#gl.deleteProgram(this.#program)
     this.#program = this.#stages = undefined

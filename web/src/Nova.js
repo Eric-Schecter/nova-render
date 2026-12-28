@@ -14,7 +14,6 @@ import { copyFog, copyShadows } from './Atmosphere.js'
 import { materialTextureKeys, packMaterials, validateMaterial, materialCapabilities } from './MaterialData.js'
 export { loadMaterialImage, toonPreset } from './MaterialData.js'
 import {
-  cameraBasis,
   copyViewCamera,
   cameraFromOrbit,
   copyViewport,
@@ -29,7 +28,7 @@ import { defaultPathTracing, validatePathTracing } from './PathView.js'
 import { defaultEnvironment, copyEnvironment, loadEnvironmentFile } from './EnvironmentData.js'
 import { attachParameterPanel } from './ParameterPanel.js'
 import { defaultDirectionalLight, copyDirectionalLight, copySceneLights } from './Lighting.js'
-import { attachOrbitControls } from './OrbitControls.js'
+import { attachOrbitControls, attachRendererOrbit } from './OrbitControls.js'
 import { afterRasterBuilds, createModelPipelines } from './ModelPipelines.js'
 import { createModelView } from './ModelView.js'
 import { SceneData } from './SceneData.js'
@@ -61,7 +60,7 @@ export async function createRenderer({
   }
   const { createWebGL2Renderer } = await import('./WebGL2Renderer.js')
   try {
-    return createWebGL2Renderer(canvas, powerPreference, gpuFailure?.message)
+    return createWebGL2Renderer(canvas, powerPreference, gpuFailure?.message, shaderDirectory)
   } catch (error) {
     if (!gpuFailure) throw error
     throw new AggregateError([gpuFailure, error],
@@ -518,7 +517,6 @@ class Renderer {
   #clear = [0.025, 0.035, 0.055, 1]
   #parameterPanel
   #orbitControls
-  #viewOrbit
   #renderTail = Promise.resolve()
   #lighting = 'unlit'
   #lights = null
@@ -1336,7 +1334,7 @@ class Renderer {
     validateCamera(value)
     if (this.#viewCamera) this.#resetAA()
     this.#viewCamera = undefined
-    this.#viewOrbit = undefined
+    this.#orbitControls?.resetView()
     if (
       Math.abs(value.yaw - this.#camera.yaw) > 20 ||
       Math.abs(value.pitch - this.#camera.pitch) > 20 ||
@@ -1423,57 +1421,15 @@ class Renderer {
   enableOrbitControls(options = {}) {
     this.#check()
     this.disableOrbitControls()
-    let orbit
-    const { viewDistance } = options
-    if (viewDistance !== undefined) {
-      const { c, forward } = cameraBasis(this.getViewCamera())
-      orbit = {
-        yaw: (Math.atan2(-forward[0], -forward[2]) * 180) / Math.PI,
-        pitch: Math.max(
-          -85,
-          Math.min(85, (Math.asin(Math.max(-1, Math.min(1, -forward[1]))) * 180) / Math.PI),
-        ),
-        distance: viewDistance,
-        exposure: c.exposure,
-        target: c.position.map((value, i) => value + forward[i] * viewDistance),
-      }
-      cameraFromOrbit(orbit)
-    }
-    const controls = attachOrbitControls(this.#canvas, {
-      ...options,
-      getCamera: () => {
-        const current = this.#viewOrbit
-        return current ? { ...current, target: [...current.target] } : this.getCamera()
-      },
-      setCamera: (camera) => {
-        const current = this.#viewOrbit
-        if (!current) {
-          this.setCamera(camera)
-          return
-        }
-        if (
-          camera.yaw === current.yaw &&
-          camera.pitch === current.pitch &&
-          camera.distance === current.distance
-        )
-          return
-        const { position, orientation } = cameraFromOrbit(camera)
-        this.#applyViewCamera({ ...this.getViewCamera(), position, orientation })
-        this.#viewOrbit = camera
-      },
-      drawFrame: () => this.drawFrame(),
-    })
+    const controls = attachRendererOrbit(this.#canvas, this, options, (camera) => this.#applyViewCamera(camera))
     this.#orbitControls = controls
-    this.#viewOrbit = orbit
     return () => {
-      controls.dispose()
       if (this.#orbitControls === controls) this.disableOrbitControls()
     }
   }
   disableOrbitControls() {
     this.#orbitControls?.dispose()
     this.#orbitControls = undefined
-    this.#viewOrbit = undefined
   }
   async setShader(shader) {
     this.#check()

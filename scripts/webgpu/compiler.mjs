@@ -87,6 +87,7 @@ export async function compile(
   {
     model = false,
     webgl2 = false,
+    glslOnly = false,
     sky = false,
     compute = false,
     computeEntry = 'CSMain',
@@ -100,6 +101,7 @@ export async function compile(
   if (typeof source !== 'string' || Buffer.byteLength(source) > maxSourceBytes)
     throw Error(`HLSL source is limited to ${maxSourceBytes / 1024} KiB`)
   if (/^\s*#\s*include/m.test(source)) throw Error('Online examples do not support #include')
+  if (glslOnly) webgl2 = true
   if (webgl2 && compute) throw Error('WebGL 2 cannot compile compute shaders')
   let dxc = process.env.NOVA_DXC_EXECUTABLE || 'dxc'
   const base = join(homedir(), 'VulkanSDK')
@@ -144,7 +146,7 @@ export async function compile(
           ...(optimizedModelFragment
             ? ['-Oconfig=' + modelWGSLPasses.map((pass) => '--' + pass).join(',')]
             : []),
-          ...((compute && !optimizeCompute) || (model && stage === 'frag' && !sky && !optimizeModel)
+          ...((compute && !optimizeCompute) || (model && !glslOnly && stage === 'frag' && !sky && !optimizeModel)
             ? ['-Od']
             : []),
           ...(['DenoiseMain', 'PhotonClear', 'MLTReduce', 'AOPyramid', 'AOFilter'].includes(
@@ -162,6 +164,8 @@ export async function compile(
         ],
         { timeout: optimizedModelFragment ? 60000 : 15000, maxBuffer: 262144 },
       )
+      if (webgl2) result.glsl[stage] = await compileGlsl(cross, spv, stage)
+      if (glslOnly) continue
       await exec(
         process.execPath,
         [
@@ -173,7 +177,6 @@ export async function compile(
         { cwd: dir, timeout: model ? 90000 : 15000, maxBuffer: 262144 },
       )
       result[stage] = await readFile(wgsl, 'utf8')
-      if (webgl2) result.glsl[stage] = await compileGlsl(cross, spv, stage)
     }
     return result
   } catch (e) {

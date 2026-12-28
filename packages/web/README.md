@@ -19,14 +19,16 @@ await renderer.drawFrame()
 Serve `public/` with your application. For subpath deployments, pass the actual asset
 base URL through `shaderDirectory` (include a trailing slash). The asset-copy command
 only copies package-owned files and does not remove unrelated files in the destination.
-Assets include WGSL, the triangle's GLSL ES 3.00 stages and SMAA tables. Static
+Assets include WGSL, GLSL ES 3.00 stages for triangles, models and sky, and SMAA tables. Static
 deployments need no DXC, SPIRV-Cross, shader server, WASM or runtime npm dependencies.
 
-The triangle defaults to `backend: 'auto'` and falls back to WebGL 2 if WebGPU
-initialization fails. Inspect `renderer.getBackend()` and
-`renderer.getCapabilities().fallbackReason`. Use `backend: 'webgpu'` over HTTPS or
-localhost for models and ocean. To test the triangle on WebGL 2 directly, use
-`backend: 'webgl2'`. Applications provide their own models and HDR environments.
+The default `backend: 'auto'` falls back to WebGL 2 if WebGPU initialization fails.
+Inspect `renderer.getBackend()` and `renderer.getCapabilities().fallbackReason`.
+The full SDK supports `loadModel()` on WebGL 2 for static GLBs, including opaque
+and alpha-masked PBR materials, directional light and prefiltered HDR environments.
+Use `backend: 'webgl2'` to test this path. Use `backend: 'webgpu'` over HTTPS or
+localhost for animation, blended transparency, scene instances, ocean and advanced passes.
+Applications provide their own models and HDR environments.
 
 The full Web SDK prepares large GLBs in a module worker. `setScene` also builds
 picking and shadow data there. Keep `GeometryWorker.js` with the other source

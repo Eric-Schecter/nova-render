@@ -7,14 +7,15 @@ export async function showHelmet(
   modelURL,
   shaderDirectory,
   camera,
-  { onChange, onError } = {},
+  { backend = 'auto', clearColor, onChange, onError } = {},
 ) {
   const renderer = instrumentRenderer(
-    await Nova.createRenderer({ canvas, shaderDirectory }),
+    await Nova.createRenderer({ canvas, shaderDirectory, backend }),
     canvas,
   )
   try {
     await renderer.loadModel(modelURL)
+    if (clearColor) renderer.setClearColor(clearColor)
     renderer.setCamera(camera)
     await renderer.drawFrame()
     renderer.enableOrbitControls({ onChange, onError })

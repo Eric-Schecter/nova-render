@@ -48,11 +48,11 @@ try {
         (await panel
           .getByRole('combobox', { name: 'Render mode', exact: true })
           .locator('option')
-          .count()) !== 2
+          .count()) !== 3
       )
-        throw Error('Mode must only contain Raster and Ray tracing')
+        throw Error('Expected Raster, Ray tracing and Hybrid modes')
       const controls = await page
-        .locator('input[type=range],select')
+        .locator('input[type=range],select:not([aria-label="Graphics backend"])')
         .evaluateAll((elements) => elements.every((e) => e.closest('.nova-panel')))
       if (!controls) throw Error('Parameter controls remain outside preview')
       await page.getByRole('button', { name: 'Collapse parameters', exact: true }).click()
@@ -134,7 +134,7 @@ try {
   )
   if (errors.length) throw Error(errors.join('\n'))
   console.log(
-    'PASS five original overlays and two-mode UI, desktop/mobile bounds, collapse, real pointer/wheel isolation, scene drag, reset, hide/show and enable/disable/dispose',
+    'PASS five original overlays and render modes, desktop/mobile bounds, collapse, real pointer/wheel isolation, scene drag, reset, hide/show and enable/disable/dispose',
   )
 } finally {
   await browser.close()

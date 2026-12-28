@@ -1,5 +1,5 @@
 <script setup>
-import { ref, onMounted, onBeforeUnmount } from 'vue'
+import { ref, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { withBase } from 'vitepress'
 import { showShowroom } from '../../../web/examples/showroom.js'
 import showroomJS from '../../../web/examples/showroom.js?raw'
@@ -102,8 +102,13 @@ const showExample = props.showroom
                 : props.lighting
                   ? showLighting
                   : showHelmet
+const canSwitchBackend = [showHelmet, showLighting, showEnvironment].includes(showExample)
 const tab = ref('example'),
   canvas = ref(null),
+  backend = ref('auto'),
+  active = ref(''),
+  fallbackReason = ref(''),
+  loading = ref(false),
   message = ref('Loading model…'),
   ready = ref(false),
   visible = ref(true),
@@ -139,6 +144,7 @@ async function changeHybridView() {
   }
 }
 let renderer,
+  savedView,
   disposed = false,
   drawing = false,
   pending = false,
@@ -149,7 +155,7 @@ async function draw() {
   if (drawing) return
   drawing = true
   try {
-    while (pending && !disposed) {
+    while (pending && renderer && !disposed) {
       pending = false
       await renderer.drawFrame()
     }
@@ -167,29 +173,57 @@ async function toggle() {
   await draw()
   if (!disposed) visible.value = true
 }
-onMounted(async () => {
+async function loadPreview() {
+  if (loading.value || disposed) return
+  loading.value = true
+  ready.value = false
+  message.value = 'Loading model…'
   try {
+    if (renderer) {
+      // The selectors reflect the last successful asset loads, including rollbacks.
+      const viewport = canvas.value.closest('.nova-viewport')
+      const asset = (name) => viewport?.querySelector(`select[aria-label="${name}"]`)?.value
+      savedView = {
+        model: asset('Model'),
+        camera: renderer.getCamera(),
+        light: renderer.getDirectionalLight(),
+        clearColor: renderer.getClearColor(),
+        selectedEnvironment: asset('Environment map'),
+        environment: props.environment ? renderer.getEnvironment() : undefined,
+      }
+      observer.disconnect()
+      renderer.dispose()
+      renderer = undefined
+      active.value = ''
+    }
+    // A change of API requires a new canvas, even after a failed initialization.
+    await nextTick()
+    if (disposed) return
     const next = await showExample(
       canvas.value,
-      withBase(
-        props.ao
-          ? '/generated/SponzaWhite.glb'
-          : props.weekend
-            ? '/generated/WeekendSpheres.glb'
-            : props.comparison
-              ? '/generated/CornellCaustics.glb'
-              : props.animation
-                ? '/generated/Fox.glb'
-                : '/generated/DamagedHelmet.glb',
-      ),
+      savedView?.model ||
+        withBase(
+          props.ao
+            ? '/generated/SponzaWhite.glb'
+            : props.weekend
+              ? '/generated/WeekendSpheres.glb'
+              : props.comparison
+                ? '/generated/CornellCaustics.glb'
+                : props.animation
+                  ? '/generated/Fox.glb'
+                  : '/generated/DamagedHelmet.glb',
+        ),
       withBase('/generated/'),
-      {
+      savedView?.camera ?? {
         yaw: props.weekend ? 25 : props.comparison ? 0 : props.animation ? 65 : 20,
         pitch: props.weekend ? 12 : props.comparison ? 0 : props.animation ? 10 : 5,
         distance: props.weekend ? 2.8 : props.animation ? 3 : 3.6,
         exposure: props.comparison ? 3 : 1,
       },
       {
+        backend: backend.value,
+        light: savedView?.light,
+        clearColor: savedView?.clearColor,
         onHybridControls(controls) {
           hybridControls = controls
           hybridScenes.value = controls.choices
@@ -198,6 +232,8 @@ onMounted(async () => {
           hybridView.value = controls.view
         },
         environmentURL: withBase('/generated/venice_sunset.bin'),
+        selectedEnvironment: savedView?.selectedEnvironment,
+        environment: savedView?.environment,
         onError(error) {
           if (!disposed) message.value = error.message
         },
@@ -208,6 +244,10 @@ onMounted(async () => {
       return
     }
     renderer = next
+    if (canSwitchBackend) {
+      active.value = renderer.getBackend()
+      fallbackReason.value = renderer.getCapabilities().fallbackReason
+    }
     canvas.value.addEventListener('nova-error', (event) => {
       if (!disposed) message.value = event.detail.message
     })
@@ -217,8 +257,11 @@ onMounted(async () => {
     observer.observe(canvas.value)
   } catch (e) {
     if (!disposed) message.value = e.message
+  } finally {
+    loading.value = false
   }
-})
+}
+onMounted(loadPreview)
 onBeforeUnmount(() => {
   disposed = true
   observer?.disconnect()
@@ -249,6 +292,17 @@ onBeforeUnmount(() => {
                         : 'Model loading'
       }}</strong>
       <div>
+        <select
+          v-if="canSwitchBackend"
+          v-model="backend"
+          aria-label="Graphics backend"
+          :disabled="loading"
+          @change="loadPreview"
+        >
+          <option value="auto">Auto</option>
+          <option value="webgpu">WebGPU</option>
+          <option value="webgl2">WebGL 2</option>
+        </select>
         <button
           :disabled="!ready"
           :aria-expanded="visible"
@@ -319,10 +373,17 @@ onBeforeUnmount(() => {
         >
         <button :disabled="sceneLoading" @click="changeHybridView">Reset view</button>
       </div>
-      <span class="hint">Drag to orbit · Scroll to zoom</span>
+      <span class="hint">
+        <span v-if="active" :data-backend="active" :title="fallbackReason">
+          {{ active === 'webgpu' ? 'WebGPU' : 'WebGL 2'
+          }}{{ fallbackReason ? ' (fallback)' : '' }} ·
+        </span>
+        Drag to orbit · Scroll to zoom
+      </span>
       <div v-if="comparison" ref="canvas" class="comparison-host" />
       <canvas
         v-else
+        :key="backend"
         ref="canvas"
         width="800"
         :height="showroom ? 505 : hybrid ? 450 : 650"
@@ -399,6 +460,12 @@ canvas.hybrid {
   display: flex;
   gap: 8px;
   flex-wrap: wrap;
+}
+.toolbar select {
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 6px;
+  padding: 4px 8px;
+  background: var(--vp-c-bg);
 }
 button {
   padding: 4px 12px;

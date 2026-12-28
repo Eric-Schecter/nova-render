@@ -1,3 +1,49 @@
+import { cameraBasis, cameraFromOrbit } from './Camera.js'
+
+// Orbiting an explicit view camera preserves its lens and target. Setting a
+// new orbit camera from the application hands control back to getCamera().
+export function attachRendererOrbit(canvas, renderer, options, applyView) {
+  let orbit
+  const { viewDistance } = options
+  if (viewDistance !== undefined) {
+    const { c, forward } = cameraBasis(renderer.getViewCamera())
+    orbit = {
+      yaw: (Math.atan2(-forward[0], -forward[2]) * 180) / Math.PI,
+      pitch: Math.max(
+        -85,
+        Math.min(85, (Math.asin(Math.max(-1, Math.min(1, -forward[1]))) * 180) / Math.PI),
+      ),
+      distance: viewDistance,
+      exposure: c.exposure,
+      target: c.position.map((value, i) => value + forward[i] * viewDistance),
+    }
+    cameraFromOrbit(orbit)
+  }
+  const controls = attachOrbitControls(canvas, {
+    ...options,
+    getCamera: () => (orbit ? { ...orbit, target: [...orbit.target] } : renderer.getCamera()),
+    setCamera: (camera) => {
+      if (!orbit) return renderer.setCamera(camera)
+      if (
+        camera.yaw === orbit.yaw &&
+        camera.pitch === orbit.pitch &&
+        camera.distance === orbit.distance
+      )
+        return
+      const { position, orientation } = cameraFromOrbit(camera)
+      applyView({ ...renderer.getViewCamera(), position, orientation })
+      orbit = camera
+    },
+    drawFrame: () => renderer.drawFrame(),
+  })
+  return {
+    dispose: controls.dispose,
+    resetView: () => {
+      orbit = undefined
+    },
+  }
+}
+
 // DOM and pointer handling stay inside Nova; examples only enable the controller.
 export function attachOrbitControls(
   canvas,

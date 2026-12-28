@@ -4,6 +4,7 @@ import { compile as compileShader, readMaterialShader } from './compiler.mjs'
 const compile = (source, options = {}) =>
   compileShader(source, { ...options, maxSourceBytes: 262144 })
 await import('./generate-triangle.mjs')
+await import('./generate-webgl2-model.mjs')
 
 const modelSource = await readMaterialShader('model')
 const disableSheen = '#define NOVA_DISABLE_SHEEN 1\n'
