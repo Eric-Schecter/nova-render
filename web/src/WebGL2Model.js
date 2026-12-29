@@ -140,7 +140,38 @@ function uploadModel(gl, data) {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST)
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST)
     textures.push(rows)
-    return { vao, count, textures, vertexBuffer, materialTexture: rows }
+    const capacity = vertices.byteLength
+    let staging
+    function writeVertices(byteOffset, source, first = 0, length = source.length - first) {
+      if (!(source instanceof Float32Array))
+        throw TypeError('Expected packed Float32Array vertices')
+      if (
+        !Number.isInteger(byteOffset) ||
+        byteOffset < 0 ||
+        byteOffset % 4 ||
+        !Number.isInteger(first) ||
+        first < 0 ||
+        !Number.isInteger(length) ||
+        length < 0 ||
+        first + length > source.length ||
+        byteOffset + length * 4 > capacity
+      )
+        throw RangeError('Vertex update outside the WebGL 2 buffer')
+      if (!length) return
+      // Re-specify a small stream buffer instead of stalling on an in-flight
+      // model VBO. Ordered GPU copies preserve untouched vertices and the VAO.
+      staging ??= own('Buffer')
+      gl.bindBuffer(gl.COPY_READ_BUFFER, staging)
+      gl.bindBuffer(gl.COPY_WRITE_BUFFER, vertexBuffer)
+      try {
+        gl.bufferData(gl.COPY_READ_BUFFER, source, gl.STREAM_DRAW, first, length)
+        gl.copyBufferSubData(gl.COPY_READ_BUFFER, gl.COPY_WRITE_BUFFER, 0, byteOffset, length * 4)
+      } finally {
+        gl.bindBuffer(gl.COPY_READ_BUFFER, null)
+        gl.bindBuffer(gl.COPY_WRITE_BUFFER, null)
+      }
+    }
+    return { vao, count, textures, vertexBuffer, materialTexture: rows, writeVertices }
   })
 }
 
@@ -206,6 +237,7 @@ export function createWebGL2ModelPass(gl, shaders) {
   const programs = new Map()
   let lightRows, forward
   let useLights = false
+  let prepass = false
   function uploadLights() {
     const core = !!(model?.core && shaders.coreLightsFrag)
     if (!programs.has(core)) programs.set(core, forwardLighting(gl, shaders, core))
@@ -238,15 +270,46 @@ export function createWebGL2ModelPass(gl, shaders) {
       gl.bindTexture(gl.TEXTURE_2D, texture)
     })
   }
-  function drawMesh(shader) {
-    gl.enable(gl.DEPTH_TEST)
-    gl.depthFunc(gl.LESS)
-    gl.useProgram(shader)
-    gl.bindVertexArray(model.vao)
+  function drawRanges() {
     if (model.ranges) {
       for (const { firstVertex, vertexCount } of model.ranges)
         gl.drawArrays(gl.TRIANGLES, firstVertex, vertexCount)
     } else gl.drawArrays(gl.TRIANGLES, 0, model.count)
+  }
+  function coverageProgram() {
+    return (caster ??= bindProgram(gl, { vert: shaders.vert, frag: shaders.casterFrag }))
+  }
+  function drawDepth() {
+    // Only prefill opaque depth. Custom blend, stencil or bias state belongs to the caller.
+    if (
+      gl.isEnabled(gl.BLEND) ||
+      gl.isEnabled(gl.STENCIL_TEST) ||
+      gl.isEnabled(gl.POLYGON_OFFSET_FILL)
+    )
+      return
+    // Keep the actual camera, draw ranges and material coverage, including alpha cutouts.
+    gl.useProgram(coverageProgram())
+    gl.colorMask(false, false, false, false)
+    gl.enable(gl.POLYGON_OFFSET_FILL)
+    // Bias only the prefill away from the camera. The normal LESS draw still
+    // writes the exact depth and resolves coplanar faces in submission order.
+    gl.polygonOffset(0, 2)
+    try {
+      drawRanges()
+    } finally {
+      // The opt-in pass owns these states. Querying them stalls the command queue.
+      gl.polygonOffset(0, 0)
+      gl.disable(gl.POLYGON_OFFSET_FILL)
+      gl.colorMask(true, true, true, true)
+    }
+  }
+  function drawMesh(shader, depthFirst = false) {
+    gl.enable(gl.DEPTH_TEST)
+    gl.depthFunc(gl.LESS)
+    gl.bindVertexArray(model.vao)
+    if (depthFirst) drawDepth()
+    gl.useProgram(shader)
+    drawRanges()
     gl.bindVertexArray(null)
     gl.useProgram(null)
     gl.disable(gl.DEPTH_TEST)
@@ -255,6 +318,10 @@ export function createWebGL2ModelPass(gl, shaders) {
   return {
     get vertexBuffer() {
       return model?.vertexBuffer
+    },
+    writeVertices(byteOffset, source, first, length) {
+      if (!model) throw Error('No WebGL 2 model loaded')
+      model.writeVertices(byteOffset, source, first, length)
     },
     get materialTexture() {
       return model?.materialTexture
@@ -274,7 +341,7 @@ export function createWebGL2ModelPass(gl, shaders) {
       }
       model.ranges = ranges
     },
-    setLights(lights) {
+    setLights(lights, { depthPrepass = false } = {}) {
       if (lights == null) {
         useLights = false
         return
@@ -283,6 +350,7 @@ export function createWebGL2ModelPass(gl, shaders) {
       if (scene.some((l) => l.enabled && (l.type === 'rectangle' || l.castShadow)))
         throw Error('WebGL 2 forward lights support unshadowed directional, point and spot lights')
       lightRows = lightRecords(scene)
+      prepass = !!shaders.casterFrag && depthPrepass
       uploadLights()
       useLights = true
     },
@@ -311,13 +379,12 @@ export function createWebGL2ModelPass(gl, shaders) {
       return cubes.lighting
     },
     drawCaster(data, matrix, world) {
-      caster ??= bindProgram(gl, { vert: shaders.vert, frag: shaders.casterFrag })
       values.fill(0)
       values.set(matrix)
       values.set(data.baseColor, 20)
       values[43] = values[47] = 1 // Square shadow map for expanded line primitives.
       bindScene(world)
-      drawMesh(caster)
+      drawMesh(coverageProgram())
     },
     draw(
       data,
@@ -347,7 +414,7 @@ export function createWebGL2ModelPass(gl, shaders) {
       gl.bindTexture(gl.TEXTURE_CUBE_MAP, cubes.lighting)
       if (model) {
         if (useLights) gl.bindBufferBase(gl.UNIFORM_BUFFER, 1, forward.buffer)
-        drawMesh(useLights ? forward.program : program)
+        drawMesh(useLights ? forward.program : program, useLights && prepass)
       } else {
         gl.useProgram(null)
         gl.activeTexture(gl.TEXTURE0)

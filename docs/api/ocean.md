@@ -265,6 +265,20 @@ The final `true` requests linear model output. With `composite` set, the ocean s
 
 Call `model.setLights(null)` to restore single-light drawing. Omit the final model argument and the ocean composite callback together to return to direct display.
 
+#### Streaming a moving vessel
+
+For a detailed hull lit by many lamps, the WebGL 2 model pass can fill depth before evaluating lighting in both the camera and mirror views. It uses the same draw ranges, face and alpha tests. The extra geometry pass is off by default. Measure it on your target device, especially for small or sparsely layered meshes.
+
+```js
+model.setLights(nightLights, { depthPrepass: true })
+// Upload before any shadow, mirror or colour draws that use this pose.
+model.writeVertices(firstVertex * 80, animatedVertices)
+```
+
+`writeVertices(byteOffset, source, first = 0, length = source.length - first)` copies from a packed `Float32Array`. The destination uses bytes and the optional source range uses floats. One Nova vertex occupies 20 floats. This path stages each update in a reusable stream buffer and queues a GPU copy into the existing model. It leaves both copy buffer targets unbound.
+
+The optional prepass assumes writable depth and all colour channels enabled. It restores full colour writes and zero polygon offset. It skips the extra pass when blending, stencil testing or polygon offset fill is active. Use the default direct path if your renderer manages custom write masks.
+
 ### Bundled shaders and animated geometry
 
 Single-file applications can import the precompiled JSON assets through a bundler. All passes below use the same SDK package. No shader requests are needed for these specific forward and ocean passes.

@@ -542,11 +542,37 @@ try {
           intensity: 90,
         }
         const samples = []
+        const colorMask = gl.colorMask
+        let prefills = 0
+        gl.colorMask = function (...mask) {
+          if (mask.every((channel) => !channel)) prefills++
+          return colorMask.apply(this, mask)
+        }
         try {
           model.setEnvironment(null)
           model.setModel(data.model)
           if (!gl.isBuffer(model.vertexBuffer) || !gl.isTexture(model.materialTexture))
             throw Error('Missing streamed model resources')
+          // Check packed source offsets, adjacent ranges and untouched vertices.
+          const original = data.model.vertices.subarray(0, 3 * modelVertexFloats)
+          const check = new Float32Array(original.length)
+          const expected = original.slice()
+          expected.set([2, 3, 4, 5, 6], 4)
+          model.writeVertices(16, new Float32Array([1, 2, 3, 4, 5]), 1, 3)
+          model.writeVertices(28, new Float32Array([5, 6]))
+          gl.bindBuffer(gl.ARRAY_BUFFER, model.vertexBuffer)
+          gl.getBufferSubData(gl.ARRAY_BUFFER, 0, check)
+          gl.bindBuffer(gl.ARRAY_BUFFER, null)
+          if (!check.every((value, i) => value === expected[i]))
+            throw Error('WebGL 2 vertex range update corrupted the packed stream')
+          model.writeVertices(0, original)
+          let badUpdate = false
+          try {
+            model.writeVertices(data.model.vertices.byteLength, original)
+          } catch (error) {
+            badUpdate = error instanceof RangeError
+          }
+          if (!badUpdate) throw Error('Accepted out-of-bounds vertex update')
           const count = data.model.vertices.length / modelVertexFloats
           let rejected = false
           try {
@@ -556,7 +582,17 @@ try {
           }
           if (!rejected) throw Error('Accepted out-of-bounds vertex range')
           const active = [sun, lamp]
-          for (const lights of [[sun], active, null, active, active]) {
+          const deck = [sun, ...Array.from({ length: 7 }, (_, i) => ({ ...lamp, id: 'lamp' + i }))]
+          for (const [lights, depthPrepass, expected = 0] of [
+            [[sun]],
+            [active, true, 2],
+            [null],
+            [active],
+            [active],
+            [deck],
+            [deck, true, 2],
+          ]) {
+            prefills = 0
             if (samples.length === 1) model.setDrawRanges([{ firstVertex: 0, vertexCount: count }])
             if (samples.length === 2) model.setDrawRanges(null)
             // Without a material manifest the renderer must use the full shader.
@@ -579,7 +615,7 @@ try {
               }
               samples.push({ hdr, red, peak })
             }
-            model.setLights(lights)
+            model.setLights(lights, { depthPrepass })
             const draw = (level) =>
               model.draw(
                 data.model,
@@ -608,9 +644,18 @@ try {
               (matrix) => model.drawCaster(data.model, matrix, world),
               draw,
             )
+            if (prefills !== expected) throw Error('Unexpected model or mirror depth prepass count')
+            if (
+              gl.isEnabled(gl.POLYGON_OFFSET_FILL) ||
+              gl.getParameter(gl.POLYGON_OFFSET_FACTOR) !== 0 ||
+              gl.getParameter(gl.POLYGON_OFFSET_UNITS) !== 0 ||
+              !gl.getParameter(gl.COLOR_WRITEMASK).every(Boolean)
+            )
+              throw Error('WebGL 2 depth prepass leaked state')
             if (gl.getError() !== gl.NO_ERROR) throw Error('WebGL 2 composite error')
           }
         } finally {
+          gl.colorMask = colorMask
           gl.deleteFramebuffer(fbo)
           model.dispose()
           pass.dispose()
@@ -618,10 +663,11 @@ try {
         if (window.liveObjects.size) throw Error('Leaked WebGL 2 targets or light buffers')
         return samples
       })
-      const [dark, lit, restored, full] = report.linear
+      const [dark, lit, restored, full, direct, prepass] = report.linear
       assert(lit.red > dark.red && (!lit.hdr || lit.peak > 1))
       assert.deepEqual(lit, restored)
       assert(Math.abs(full.red / lit.red - 1) < 0.0001 && Math.abs(full.peak - lit.peak) < 0.005)
+      assert.deepEqual(direct, prepass)
       console.log('Linear WebGL 2 composite', { dark, lit })
     }
   }
