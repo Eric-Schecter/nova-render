@@ -3,7 +3,7 @@
 Install the release archive and copy its matching precompiled runtime assets.
 
 ```sh
-npm install https://github.com/Eric-Schecter/nova-render/releases/download/v0.11.3/nova-render-web-0.11.3.tgz
+npm install https://github.com/Eric-Schecter/nova-render/releases/download/v0.11.4/nova-render-web-0.11.4.tgz
 npx nova-web-assets --out public/nova
 ```
 
@@ -45,6 +45,10 @@ apps should pass the complete packaged shader object or use the built-in view fa
 
 No public distribution license has been assigned (`UNLICENSED`). Third-party notices
 are in `licenses/`. The generated package is private to prevent accidental publishing.
+
+## 0.11.4 · Streaming WebGL 2 geometry
+
+Use `model.writeVertices(byteOffset, source, first, length)` to stage animated vertex updates before a draw. For dense geometry under multiple lights, try `model.setLights(lights, { depthPrepass: true })` to reject hidden surfaces before shading the main view and its reflection. The extra pass is off by default. See “Streaming a moving vessel” in `Ocean.md` for the buffer layout and required render state.
 
 ## 0.11.3 · Night sailing and offline composition
 

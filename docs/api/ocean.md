@@ -6,10 +6,10 @@ Use `renderer.setOcean({ enabled: true })` for an ordinary Nova scene. If your a
 
 ## Static deployment
 
-Install the full [Web SDK 0.11.3](https://github.com/Eric-Schecter/nova-render/releases/tag/v0.11.3) for GLB loading and automatic WebGL 2 fallback. Run the asset copy command again when upgrading from an earlier version.
+Install the full [Web SDK 0.11.4](https://github.com/Eric-Schecter/nova-render/releases/tag/v0.11.4) for GLB loading and automatic WebGL 2 fallback. Run the asset copy command again when upgrading from an earlier version.
 
 ```sh
-npm install https://github.com/Eric-Schecter/nova-render/releases/download/v0.11.3/nova-render-web-0.11.3.tgz
+npm install https://github.com/Eric-Schecter/nova-render/releases/download/v0.11.4/nova-render-web-0.11.4.tgz
 npx nova-web-assets --out public/nova
 ```
 
@@ -237,7 +237,7 @@ The fifth callback renders the model from the mirrored camera. Omit it to skip t
 
 ### Linear WebGL 2 composition
 
-Web SDK 0.11.3 includes the matching model and ocean shaders. Load `model-webgl2.json` and `ocean-webgl2.json` from the installed assets. The original direct display path remains the default.
+Web SDK 0.11.4 includes the matching model and ocean shaders. Load `model-webgl2.json` and `ocean-webgl2.json` from the installed assets. The original direct display path remains the default.
 
 For a separate night display pass, use the same world-space lights for the main model and its reflection. The low-level model pass supports up to 16 unshadowed directional, point or spot lights. The ocean still uses its own directional light for the sky, waves and shadow map.
 
@@ -275,7 +275,7 @@ model.setLights(nightLights, { depthPrepass: true })
 model.writeVertices(firstVertex * 80, animatedVertices)
 ```
 
-`writeVertices(byteOffset, source, first = 0, length = source.length - first)` copies from a packed `Float32Array`. The destination uses bytes and the optional source range uses floats. One Nova vertex occupies 20 floats. This path stages each update in a reusable stream buffer and queues a GPU copy into the existing model. It leaves both copy buffer targets unbound.
+`writeVertices(byteOffset, source, first = 0, length = source.length - first)` copies from a packed `Float32Array`. The destination uses bytes and the optional source range uses floats. One Nova vertex occupies 20 floats. The update only changes the main vertex buffer. If you change expanded line endpoints, call `setModel` to rebuild their auxiliary attributes. This path stages each update in a reusable stream buffer and queues a GPU copy into the existing model. It leaves both copy buffer targets unbound.
 
 The optional prepass assumes writable depth and all colour channels enabled. It restores full colour writes and zero polygon offset. It skips the extra pass when blending, stencil testing or polygon offset fill is active. Use the default direct path if your renderer manages custom write masks.
 
