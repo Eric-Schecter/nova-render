@@ -1,3 +1,4 @@
+import { decodeGLBData } from './GLBDecode.js'
 import { modelVertexFloats, materialSlotLimit } from './ModelVertex.js'
 import { decodeMaterialImage } from './MaterialImage.js'
 import { packMaterials, validateMaterial } from './MaterialData.js'
@@ -128,29 +129,10 @@ export async function loadGLB(url, options) {
 }
 
 export async function parseGLB(bytes, { pack = true, materialVariant } = {}) {
-  const dv = new DataView(bytes)
+  const { json, bin: binary, decodedImages } = await decodeGLBData(bytes)
+  const bin = binary.byteOffset === 0 && binary.byteLength === binary.buffer.byteLength
+    ? binary.buffer : binary.buffer.slice(binary.byteOffset, binary.byteOffset + binary.byteLength)
   if (
-    bytes.byteLength < 20 ||
-    dv.getUint32(0, true) !== 0x46546c67 ||
-    dv.getUint32(4, true) !== 2 ||
-    dv.getUint32(8, true) !== bytes.byteLength
-  )
-    throw Error('Expected glTF 2.0 GLB')
-  let json, bin
-  for (let offset = 12; offset < bytes.byteLength; ) {
-    if (offset + 8 > bytes.byteLength) throw Error('Truncated GLB')
-    const size = dv.getUint32(offset, true),
-      type = dv.getUint32(offset + 4, true)
-    offset += 8
-    if (offset + size > bytes.byteLength) throw Error('Invalid GLB chunk')
-    if (type === 0x4e4f534a)
-      json = JSON.parse(new TextDecoder().decode(new Uint8Array(bytes, offset, size)))
-    if (type === 0x004e4942) bin = bytes.slice(offset, offset + size)
-    offset += size
-  }
-  if (
-    !json ||
-    !bin ||
     [...(json.extensionsRequired || []), ...(json.extensionsUsed || [])].some(
       (e) =>
         ![
@@ -171,13 +153,10 @@ export async function parseGLB(bytes, { pack = true, materialVariant } = {}) {
           'KHR_materials_unlit',
           'KHR_texture_transform',
         ].includes(e),
-    ) ||
-    json.buffers.length !== 1 ||
-    json.buffers[0].uri
+    )
   )
     throw Error('Expected embedded GLB data and supported glTF extensions')
   json.materials ??= []
-  const decodedImages = new Map()
   const loadImage = async (source) => {
     if (!decodedImages.has(source)) {
       const image = json.images[source]

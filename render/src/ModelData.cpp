@@ -19,6 +19,9 @@
 #include <limits>
 #include <stdexcept>
 #ifdef NOVA_HAS_GLTF
+#include "BasisDecoder.hpp"
+#include "GLBDecode.hpp"
+#include <fstream>
 #include <tiny_gltf.h>
 #endif
 
@@ -518,8 +521,34 @@ namespace render::detail
         tinygltf::Model    gltf;
         tinygltf::TinyGLTF loader;
         std::string        errors, warnings;
-        if (!loader.LoadBinaryFromFile(&gltf, &errors, &warnings, path.string()))
+        std::ifstream file(path, std::ios::binary | std::ios::ate);
+        const auto length = file.tellg();
+        if (!file || length <= 0 || uint64_t(length) > UINT32_MAX)
+            throw std::runtime_error("Invalid GLB file: " + path.string());
+        std::vector<uint8_t> bytes(static_cast<size_t>(length));
+        if (!file.seekg(0).read(reinterpret_cast<char*>(bytes.data()), length))
+            throw std::runtime_error("Read GLB: " + path.string());
+        bytes = prepareModelGLB(std::move(bytes));
+        size_t remaining = defaultGLBBufferLimit;
+        loader.SetImageLoader(
+          [&remaining](tinygltf::Image* image, int index, std::string* error, std::string* warning, int w, int h,
+                       const unsigned char* data, int size, void*) {
+              if (image->mimeType != "image/ktx2")
+                  return tinygltf::LoadImageData(image, index, error, warning, w, h, data, size, nullptr);
+              auto decoded = decodeKTX2(data, size_t(size), remaining);
+              remaining -= decoded.pixels.size();
+              image->width = int(decoded.width);
+              image->height = int(decoded.height);
+              image->component = 4;
+              image->bits = 8;
+              image->pixel_type = TINYGLTF_COMPONENT_TYPE_UNSIGNED_BYTE;
+              image->image = std::move(decoded.pixels);
+              return true;
+          }, nullptr);
+        if (!loader.LoadBinaryFromMemory(&gltf, &errors, &warnings, bytes.data(), unsigned(bytes.size()),
+                                         path.parent_path().string()))
             throw std::runtime_error("Load GLB: " + path.string() + ": " + errors);
+        std::vector<uint8_t>().swap(bytes);
         for (const auto& list : {gltf.extensionsRequired, gltf.extensionsUsed})
             for (const auto& extension : list)
                 if (

@@ -22,6 +22,8 @@ if (core) {
   throw Error('File loading requires @nova/render-web. Submit scene geometry from memory instead.')
 }
 `)
+  writeFileSync(join(stage, 'src/GLTF.js'),
+    "export { loadGLB as decodeGLB, loadGLB as transcodeKTX2 } from './GLTFLoader.js'\n")
   writeFileSync(join(stage, 'src/GeometryLoader.js'), `import { loadGLB } from './GLTFLoader.js'
 export { loadGLB as loadSingleModel }
 export class GeometryLoader {
@@ -29,7 +31,9 @@ export class GeometryLoader {
   dispose() {}
 }
 `)
-  rmSync(join(stage, 'src/GeometryWorker.js'))
+  for (const file of ['GeometryWorker.js', 'GLBDecode.js', 'MeshoptDecode.js', 'QuantizedGeometry.js',
+    'BasisDecoder.js', 'BasisTextures.js', 'meshopt', 'basis', 'DracoDecode.js', 'draco'])
+    rmSync(join(stage, 'src', file), { recursive: true })
 }
 
 cpSync(join(root, 'packages/web/bin'), join(stage, 'bin'), { recursive: true })
@@ -63,6 +67,7 @@ const manifest = {
   sourceCommit,
   sourceDirty,
   version,
+  ...(core ? {} : { features: ['glb-decode', 'meshopt', 'mesh-quantization', 'basisu-rgba8', 'ktx2-transcode', 'draco'] }),
   assets: Object.fromEntries(
     assets.map((name) => [
       name,
@@ -85,6 +90,7 @@ writeFileSync(
       description: 'Nova Render WebGPU and WebGL 2 renderer with precompiled shared HLSL shaders',
       exports: {
         '.': './src/Nova.js',
+        ...(!core && { './gltf': './src/GLTF.js' }),
         './assets/*': './assets/*',
         './package.json': './package.json',
       },

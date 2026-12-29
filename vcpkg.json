@@ -1,6 +1,6 @@
 {
   "name": "nova-render",
-  "version-string": "0.10.30",
+  "version-string": "0.11.6",
   "builtin-baseline": "971828fe0920d00c077c7b5d34798bc45b261ec4",
   "dependencies": [
     {
@@ -25,6 +25,10 @@
     "gltf": {
       "description": "Built-in glTF loader",
       "dependencies": ["tinygltf"]
+    },
+    "draco": {
+      "description": "Decode KHR_draco_mesh_compression for glTF imports",
+      "dependencies": ["draco"]
     },
     "vulkan": {
       "description": "Vulkan backend",

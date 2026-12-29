@@ -1643,3 +1643,4 @@ export {
   pipelineDebugViews,
 } from './PipelineComparisonView.js'
 export { makeProductShowcaseSettings, productShowcaseAntiAliasing } from './ProductShowcase.js'
+export { decodeGLB, transcodeKTX2 } from './GLTF.js'

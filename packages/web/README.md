@@ -3,7 +3,7 @@
 Install the release archive and copy its matching precompiled runtime assets.
 
 ```sh
-npm install https://github.com/Eric-Schecter/nova-render/releases/download/v0.11.5/nova-render-web-0.11.5.tgz
+npm install https://github.com/Eric-Schecter/nova-render/releases/download/v0.11.6/nova-render-web-0.11.6.tgz
 npx nova-web-assets --out public/nova
 ```
 
@@ -20,7 +20,7 @@ Serve `public/` with your application. For subpath deployments, pass the actual 
 base URL through `shaderDirectory` (include a trailing slash). The asset-copy command
 only copies package-owned files and does not remove unrelated files in the destination.
 Assets include WGSL, GLSL ES 3.00 stages for triangles, models, sky and ocean, and SMAA tables. Static
-deployments need no DXC, SPIRV-Cross, shader server, WASM or runtime npm dependencies.
+deployments need no DXC, SPIRV-Cross, shader server or runtime npm dependencies. The full package ships its own WASM codecs.
 
 The default `backend: 'auto'` falls back to WebGL 2 if WebGPU initialization fails.
 Inspect `renderer.getBackend()` and `renderer.getCapabilities().fallbackReason`.
@@ -39,12 +39,30 @@ modules when serving them directly, or let your bundler emit its worker chunk.
 Small GLBs and browsers that block workers use the main thread. The memory-only
 core package omits the file importer and its worker.
 
+The full importer handles embedded Meshopt (EXT/KHR), Draco triangles and point clouds,
+quantized attributes and ETC1S/UASTC textures. For editing, use the independent asset API.
+
+```js
+import { decodeGLB, transcodeKTX2 } from '@nova/render-web/gltf'
+const editable = await decodeGLB(new Uint8Array(await file.arrayBuffer()))
+const rgba = await transcodeKTX2(textureBytes, { format: 'rgba8unorm' })
+```
+
+Serve the module-relative WASM files with the SDK. The decoder also supports
+`bc7-rgba-unorm`, `etc2-rgba8unorm` and `astc-4x4-unorm` for custom texture uploads.
+The standard material atlas uses RGBA8. Both APIs accept a `maxBytes` output budget
+(default 512 MiB).
+
 Only precompiled shader loading works without a shader server: passing HLSL-only to
 `setShader()` still requires a separately configured compilation service. Production
 apps should pass the complete packaged shader object or use the built-in view factories.
 
 No public distribution license has been assigned (`UNLICENSED`). Third-party notices
 are in `licenses/`. The generated package is private to prevent accidental publishing.
+
+## 0.11.6 · Compressed GLB import
+
+The full package includes Meshopt, Draco, quantized geometry and KTX2 support, plus device-independent decoding for editors. Copy the complete SDK directory when upgrading.
 
 ## 0.11.5 · Optional WebGL 2 ocean MSAA
 

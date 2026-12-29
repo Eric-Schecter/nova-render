@@ -70,7 +70,49 @@ Enable `Window::EnableOrbitControls()` or browser `enableOrbitControls({onChange
 
 ## Scope
 
-Embedded, opaque, triangle GLB models use one core material with POSITION and TEXCOORD_0; indexed and non-indexed data are accepted. Missing normals are reconstructed. [GPU skeletal animation](./animation) is supported, but morph targets, transparency and compressed extensions are not. Model switching preserves camera and lighting.
+Use a glTF 2.0 GLB with embedded buffers and images. The full SDK expands Meshopt (EXT and KHR), Draco, quantized vertex attributes and 2D Basis Universal textures before the regular model import. Both indexed and non-indexed primitives are supported. Missing normals are reconstructed. [Animation](./animation) and transparent materials require a capable backend. WebGL 2 keeps its rigid, opaque model limits.
+
+### Editing compressed GLB files
+
+Use the asset functions without creating a window or GPU device. Both return a single-buffer GLB. The decoder keeps scene nodes, material slots, skins, morphs, clips and unrelated extensions. It resolves quantized attributes to floats and converts embedded ETC1S or UASTC images to straight RGBA PNGs for portable editing. Outputs can be larger than the input. Decompression cannot recover details removed by a lossy encoder.
+
+```js
+import { decodeGLB } from '@nova/render-web/gltf'
+
+const bytes = new Uint8Array(await file.arrayBuffer())
+const editable = await decodeGLB(bytes, { maxBytes: 128 * 1024 * 1024 })
+// Pass editable to the editor's ordinary GLB reader.
+```
+
+```cpp
+#include <render/GLB.hpp>
+#include <utility>
+
+auto editable = render::DecodeGLB(std::move(bytes), 128u * 1024u * 1024u);
+```
+
+The default limit is 512 MiB for the binary buffer and separately for decoded Basis pixels. It does not limit the entire process or codec scratch space. Uncompressed Web inputs can share storage with the result. Additional GLB chunks cannot be rewritten. Keep compression, simplification and export policy in the asset tool.
+
+Use the full Web package. Serve its decoder files alongside the JS modules or use a bundler that supports module-relative WASM URLs. The core package and native builds with `NOVA_ENABLE_GLTF=OFF` omit these tools. Native builds can opt out of the vcpkg Draco dependency with `NOVA_ENABLE_DRACO=OFF`.
+
+### Compressed GPU textures
+
+The built-in model atlas consumes decoded base-level RGBA8 pixels. Applications managing their own GPU textures can transcode all supplied mip levels to BC7, ETC2 RGBA, ASTC 4×4 or RGBA8. Choose an enabled device format and use the appropriate sRGB view for color textures. Upload each level using its returned row pitch and block-aligned extent. No GPU resources are allocated by the transcoder.
+
+```js
+import { transcodeKTX2 } from '@nova/render-web/gltf'
+
+const format = device.features.has('texture-compression-bc') ? 'bc7-rgba-unorm' : 'rgba8unorm'
+const texture = await transcodeKTX2(ktxBytes, { format })
+// texture.levels[i] exposes width, height, bytesPerRow and data.
+```
+
+```cpp
+#include <render/KTX2.hpp>
+
+auto texture = render::TranscodeKTX2(ktxBytes, render::KTX2Format::BC7);
+```
+
 
 `examples/common/ModelOptions.hpp` parses native arguments. Auto uses the platform mapping; `--spin` is optional automated camera rotation, and `--frames N` exits after N frames.
 

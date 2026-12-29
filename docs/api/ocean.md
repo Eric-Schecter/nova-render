@@ -6,10 +6,10 @@ Use `renderer.setOcean({ enabled: true })` for an ordinary Nova scene. If your a
 
 ## Static deployment
 
-Install the full [Web SDK 0.11.5](https://github.com/Eric-Schecter/nova-render/releases/tag/v0.11.5) for GLB loading and automatic WebGL 2 fallback. Run the asset copy command again when upgrading from an earlier version.
+Install the full [Web SDK 0.11.6](https://github.com/Eric-Schecter/nova-render/releases/tag/v0.11.6) for GLB loading and automatic WebGL 2 fallback. Run the asset copy command again when upgrading from an earlier version.
 
 ```sh
-npm install https://github.com/Eric-Schecter/nova-render/releases/download/v0.11.5/nova-render-web-0.11.5.tgz
+npm install https://github.com/Eric-Schecter/nova-render/releases/download/v0.11.6/nova-render-web-0.11.6.tgz
 npx nova-web-assets --out public/nova
 ```
 
@@ -237,7 +237,7 @@ The fifth callback renders the model from the mirrored camera. Omit it to skip t
 
 ### Linear WebGL 2 composition
 
-Web SDK 0.11.5 includes the matching model and ocean shaders and supports optional 4× MSAA for the main view. Load `model-webgl2.json` and `ocean-webgl2.json` from the installed assets. The original direct display path remains the default.
+Web SDK 0.11.6 includes the matching model and ocean shaders and supports optional 4× MSAA for the main view. Load `model-webgl2.json` and `ocean-webgl2.json` from the installed assets. The original direct display path remains the default.
 
 For a separate night display pass, use the same world-space lights for the main model and its reflection. The low-level model pass supports up to 16 unshadowed directional, point or spot lights. The ocean still uses its own directional light for the sky, waves and shadow map.
 
