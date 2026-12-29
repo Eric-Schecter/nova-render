@@ -808,6 +808,10 @@ export async function createModelView(device, context, url, shaderURL, suppliedD
           caster: data.vertices.length && currentScene ? {
             layout,
             uniform: currentScene,
+            async reflectionPipeline() {
+              await prepareRasterPass('model1')
+              return rasterPipeline('model1')
+            },
             draw(pass, casterUniform) {
               pass.setBindGroup(0, group(cube, backgroundCube, casterUniform))
               if (sceneDraws === null) pass.draw(data.vertices.length / modelVertexFloats)

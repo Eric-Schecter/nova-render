@@ -35,6 +35,9 @@ import { SceneData } from './SceneData.js'
 import { validateCamera, emptyModelData } from './ModelData.js'
 import { createOceanPass } from './OceanPass.js'
 import { copyClearColor, resizeCanvas, triangleStages, validateRenderScale } from './RendererCommon.js'
+export { OceanSurface } from './OceanSurface.js'
+export { createWebGL2OceanPass } from './WebGL2Ocean.js'
+export { createWebGL2ModelPass } from './WebGL2Model.js'
 export { attachOrbitControls, createOceanPass, createModelView, createModelPipelines }
 // Bind the canvas only after adapter and device negotiation. Once a canvas
 // has a context, a different API needs a fresh canvas.
@@ -1033,6 +1036,8 @@ class Renderer {
   getOceanSettings() { return this.#ocean.getOceanSettings() }
   getOceanCapabilities() { return this.#ocean.getOceanCapabilities() }
   setOceanTime(seconds) { this.#ocean.setOceanTime(seconds) }
+  setOceanVessel(value) { this.#ocean.setOceanVessel(value) }
+  setOceanDisturbances(values) { this.#ocean.setOceanDisturbances(values) }
   sampleOcean(x, z) { return this.#ocean.sampleOcean(x, z) }
   sampleOceanBatch(positions) { return this.#ocean.sampleOceanBatch(positions) }
   sampleOceanGPU(positions) { return this.#ocean.sampleOceanGPU(positions) }

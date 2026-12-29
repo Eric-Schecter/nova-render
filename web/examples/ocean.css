@@ -121,7 +121,7 @@
   display: grid;
   grid-template-columns: 1fr auto;
 }
-[data-ocean-demo] .nv-sliders label:has(:disabled) {
+[data-ocean-demo] label:has(:disabled) {
   opacity: 0.5;
 }
 [data-ocean-demo] output {
@@ -150,6 +150,12 @@
   }
   [data-ocean-demo] :is(button, select) {
     padding: 5px 8px;
+  }
+  [data-ocean-demo] .nv-toggles {
+    gap: 8px 14px;
+  }
+  [data-ocean-demo] .nv-toggles label {
+    min-height: 28px;
   }
 }
 [data-ocean-demo] input[type='color'] {

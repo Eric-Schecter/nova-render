@@ -47,6 +47,44 @@ function sceneTargets(gl, width, height) {
   })
 }
 
+function linearTexture(gl, own, format, width, height) {
+  const texture = own('Texture')
+  const target = gl.TEXTURE_2D
+  gl.bindTexture(target, texture)
+  gl.texStorage2D(target, 1, format, width, height)
+  gl.texParameteri(target, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
+  gl.texParameteri(target, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
+  gl.texParameteri(target, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
+  gl.texParameteri(target, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
+  return texture
+}
+
+function mirrorTarget(gl, width, height) {
+  return resources(gl, (own) => {
+    const { fbo, texture: depth } = depthTarget(gl, own, width, height)
+    const color = linearTexture(gl, own, gl.RGBA8, width, height)
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, color, 0)
+    gl.drawBuffers([gl.COLOR_ATTACHMENT0])
+    gl.readBuffer(gl.COLOR_ATTACHMENT0)
+    checkTarget(gl)
+    return { fbo, color, depth, width, height }
+  })
+}
+
+function uploadProfile(gl, { width, height, pixels }) {
+  return resources(gl, (own) => {
+    const texture = linearTexture(gl, own, gl.R8, width, height)
+    const alignment = gl.getParameter(gl.UNPACK_ALIGNMENT)
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1)
+    try {
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, width, height, gl.RED, gl.UNSIGNED_BYTE, pixels)
+    } finally {
+      gl.pixelStorei(gl.UNPACK_ALIGNMENT, alignment)
+    }
+    return { texture, pixels, width, height }
+  })
+}
+
 function rings(gl, quality, extent) {
   const { vertices, indices } = oceanGrid(quality, extent)
   return resources(gl, (own) => {
@@ -71,7 +109,15 @@ function oceanProgram(gl, own, stages, feedback) {
   )
     throw Error('Unexpected WebGL 2 ocean uniform layout')
   gl.uniformBlockBinding(program, block, 0)
-  const names = ['opaqueDepth', 'microWaves', 'oceanEnvironment', 'casterMap']
+  const names = [
+    'opaqueDepth',
+    'microWaves',
+    'oceanEnvironment',
+    'casterMap',
+    'vesselColor',
+    'vesselDepth',
+    'hullProfile',
+  ]
   gl.useProgram(program)
   try {
     const count = gl.getProgramParameter(program, gl.ACTIVE_UNIFORMS)
@@ -114,10 +160,11 @@ export function createWebGL2OceanPass(gl, shaders) {
     const blankCube = own('Texture')
     gl.bindTexture(gl.TEXTURE_CUBE_MAP, blankCube)
     gl.texStorage2D(gl.TEXTURE_CUBE_MAP, 1, gl.RGBA8, 1, 1)
-    return { water, sky, constants, detail, blankCube }
+    const blank = linearTexture(gl, own, gl.RGBA8, 1, 1)
+    return { water, sky, constants, detail, blankCube, blank }
   })
-  let scene, grid, shadow
-  function draw(surface, frame, drawOpaque, drawCaster) {
+  let scene, grid, shadow, mirror, profile
+  function draw(surface, frame, drawOpaque, drawCaster, drawReflection) {
     const { width, height, viewport: v, clear, cube, mipCount } = frame
     const { quality } = surface.settings
     const { uniform, matrix, extent, size, caster } = surface.frame(
@@ -125,6 +172,7 @@ export function createWebGL2OceanPass(gl, shaders) {
       v,
       mipCount,
       !!drawCaster,
+      !!drawReflection,
     )
     if (grid?.quality !== quality || grid.extent !== extent) {
       grid?.dispose()
@@ -145,6 +193,25 @@ export function createWebGL2OceanPass(gl, shaders) {
         resolution,
       }))
     }
+    const chart = surface.vessel?.hullProfile
+    if (
+      profile &&
+      (profile.pixels !== chart?.pixels ||
+        profile.width !== chart.width ||
+        profile.height !== chart.height)
+    ) {
+      profile.dispose()
+      profile = null
+    }
+    if (chart && !profile) profile = uploadProfile(gl, chart)
+    const reflect = surface.vessel?.reflection && surface.settings.reflections && drawReflection
+    const w = Math.ceil(v.width / 3),
+      h = Math.ceil(v.height / 3)
+    if (mirror && (!reflect || mirror.width !== w || mirror.height !== h)) {
+      mirror.dispose()
+      mirror = null
+    }
+    if (reflect && !mirror) mirror = mirrorTarget(gl, w, h)
     const blit = (dest, mask) => {
       gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, dest)
       gl.blitFramebuffer(0, 0, width, height, 0, 0, width, height, mask, gl.NEAREST)
@@ -155,6 +222,13 @@ export function createWebGL2OceanPass(gl, shaders) {
         gl.viewport(0, 0, size, size)
         gl.clear(gl.DEPTH_BUFFER_BIT)
         drawCaster(matrix)
+      }
+      if (mirror) {
+        gl.bindFramebuffer(gl.FRAMEBUFFER, mirror.fbo)
+        gl.viewport(0, 0, w, h)
+        gl.clearColor(0, 0, 0, 0)
+        gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
+        drawReflection(surface.settings.seaLevel)
       }
       gl.bindFramebuffer(gl.FRAMEBUFFER, scene.fbo)
       gl.viewport(v.x, height - v.y - v.height, v.width, v.height)
@@ -167,7 +241,15 @@ export function createWebGL2OceanPass(gl, shaders) {
       gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, scene.fbo)
       gl.bindBufferBase(gl.UNIFORM_BUFFER, 0, gpu.constants)
       gl.bufferSubData(gl.UNIFORM_BUFFER, 0, uniform)
-      const textures = [scene.snapshot.texture, gpu.detail, cube ?? gpu.blankCube, shadow.texture]
+      const textures = [
+        scene.snapshot.texture,
+        gpu.detail,
+        cube ?? gpu.blankCube,
+        shadow.texture,
+        mirror?.color ?? gpu.blank,
+        mirror?.depth ?? gpu.blank,
+        profile?.texture ?? gpu.blank,
+      ]
       textures.forEach((texture, unit) => {
         gl.activeTexture(gl.TEXTURE0 + unit)
         gl.bindTexture(unit === 2 ? gl.TEXTURE_CUBE_MAP : gl.TEXTURE_2D, texture)
@@ -185,6 +267,9 @@ export function createWebGL2OceanPass(gl, shaders) {
       gl.bindVertexArray(grid.vao)
       gl.drawElements(gl.TRIANGLES, grid.count, gl.UNSIGNED_INT, 0)
       blit(null, gl.COLOR_BUFFER_BIT)
+      // Borrowed opaque depth for app-owned compositing. Valid until the
+      // next draw or disposal. The ocean pass retains ownership.
+      return scene.snapshot.texture
     } finally {
       gl.depthMask(true)
       gl.disable(gl.DEPTH_TEST)
@@ -200,6 +285,8 @@ export function createWebGL2OceanPass(gl, shaders) {
       scene?.dispose()
       grid?.dispose()
       shadow?.dispose()
+      mirror?.dispose()
+      profile?.dispose()
       gpu.dispose()
     },
   }

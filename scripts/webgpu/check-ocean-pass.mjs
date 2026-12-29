@@ -178,9 +178,11 @@ try {
             stages.push(label)
           })
           const expected = ocean.enabled
-            ? mode === 'copy'
-              ? 'ocean shadow,ocean surface'
-              : 'ocean shadow,ocean depth,ocean surface'
+            ? mode === 'vessel'
+              ? 'ocean shadow,ocean reflection,ocean depth,ocean surface'
+              : mode === 'copy'
+                ? 'ocean shadow,ocean surface'
+                : 'ocean shadow,ocean depth,ocean surface'
             : ''
           check(stages.join(',') === expected, 'Unexpected stages for ' + mode + ': ' + stages)
         }
@@ -230,6 +232,31 @@ try {
             mode + ' and sampleable depth differ',
           )
         }
+      ocean.setOceanVessel({
+        world: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0.4, 0, 1],
+        length: 21,
+        beam: 5.7,
+        speed: 4,
+      })
+      ocean.setOceanDisturbances([{ position: [1, 4], radius: 1, strength: 1 }])
+      const vessel = await draw('vessel')
+      check(
+        vessel.some((x, i) => x !== water[i]),
+        'Missing standalone interactions',
+      )
+      if (count === 1) {
+        const external = await draw('external')
+        check(
+          external.every((x, i) => x === vessel[i]),
+          'Vessel depth snapshot mismatch',
+        )
+      }
+      ocean.setOceanVessel(null)
+      ocean.setOceanDisturbances([])
+      check(
+        (await draw('sample')).every((x, i) => x === water[i]),
+        'Stale vessel effects',
+      )
       ocean.setOcean({ enabled: false })
       check(
         (await draw('disabled')).every((x, i) => x === baseline[i]),

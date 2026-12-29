@@ -1,5 +1,6 @@
 import { modelVertexFloats } from './ModelVertex.js'
 import { sceneUniforms } from './ModelData.js'
+import { mirrorOceanScene } from './OceanVessel.js'
 import { instanceNormal } from './SceneData.js'
 import { materialMipmaps } from './TextureFiltering.js'
 import { fallbackEnvironment } from './EnvironmentData.js'
@@ -235,11 +236,14 @@ export function createWebGL2ModelPass(gl, shaders) {
       bindScene(world)
       drawMesh(caster)
     },
-    draw(data, camera, aspect, lighting, light, environment, settings, world) {
-      values.set(sceneUniforms(data, camera, aspect, lighting, light, environment, settings))
+    draw(data, camera, aspect, lighting, light, environment, settings, world, mirrorLevel) {
+      const scene = sceneUniforms(data, camera, aspect, lighting, light, environment, settings)
+      values.set(mirrorLevel === undefined ? scene : mirrorOceanScene(scene, mirrorLevel))
       bindScene(world)
       gl.activeTexture(gl.TEXTURE0 + cubeUnit)
-      if (environment && settings.showBackground) {
+      // The mirror target must keep alpha zero outside the hull. The ocean
+      // already samples the sky separately, including its own surface roughness.
+      if (mirrorLevel === undefined && environment && settings.showBackground) {
         gl.disable(gl.DEPTH_TEST)
         gl.useProgram(sky)
         gl.bindTexture(gl.TEXTURE_CUBE_MAP, cubes.background)

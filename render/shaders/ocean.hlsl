@@ -8,6 +8,11 @@
     float4 weather, environment, detailOrigin;
     float4 casterX, casterY, casterZ;
     float4 rippleOrigin;
+    float4 vesselX, vesselY, vesselZ; // camera-relative to rigid hull frame
+    float4 vesselShape; // length, beam, speed, filtered speed
+    float4 vesselFlags; // permitted trail, bow, profile, mirror
+    float4 disturbanceInfo, disturbanceBounds; // active count, hull immersion, reserved
+    float4 disturbancePoints[64];
 };
 #include "ocean-waves.hlsli"
 
@@ -101,12 +106,16 @@ float4 OceanSkyPS(OceanSkyVertex i) : SV_Target
     return float4(oceanOutput(oceanSky(normalize(i.ray), true, 0)), 1);
 }
 
-float sceneZ(int2 pixel)
+float linearOceanZ(float d)
 {
-    float d = opaqueDepth.Load(int3(pixel, 0));
     return lerp(clipInfo.x * clipInfo.y / max(1e-7, clipInfo.y * (1 - d) + d * clipInfo.x),
                 lerp(clipInfo.x, clipInfo.y, d), clipInfo.z);
 }
+float sceneZ(int2 pixel)
+{
+    return linearOceanZ(opaqueDepth.Load(int3(pixel, 0)));
+}
+#include "ocean-vessel.hlsli"
 float waveShadow(float3 relative)
 {
     if (absorption.w <= 0) return 1;
@@ -162,6 +171,8 @@ float4 OceanPS(OceanVertex i) : SV_Target
     float3 transmittance = exp(-absorption.xyz * min(path, 150)) * saturate(floorVisibility);
     transmittance *= 1 - smoothstep(.76, .99, (gap + z) / clipInfo.y);
     transmittance *= 1 - smoothstep(.4, 2.4, fwidth(thickness));
+    if (vesselShape.x > 0 && thickness < 2 * vesselShape.y)
+        transmittance *= hullBottomLight(i.eyeRelative - V * thickness, contactDepth);
     float ridge = saturate(i.normalCrest.w * 3.4 + (i.eyeRelative.y - forwardY.w) * .14);
     float scatter = pow(saturate(dot(-V,L) * .6 + .4), 4) * ridge;
     float3 volume = lerp(deep.rgb, shallow.rgb, transmittance);
@@ -193,10 +204,12 @@ float4 OceanPS(OceanVertex i) : SV_Target
         float sparkle = D * G * F * nl;
         water += sunColor.rgb * sunlight.w * visibility * sparkle / (1 + .085 * sparkle);
     }
+    float3 white = float3(.8, .96, .99) * (.59 + .21 * sunColor.rgb * sunlight.w * visibility);
+    float lace = 0;
     if (detailOrigin.z > .5)
     {
         float froth = dot(float3(a.b,b.b,c.b),float3(.48,.30,.22));
-        float lace = saturate(.5 + (froth - .5) * 4.1 + (a.a - .5) * .96
+        lace = saturate(.5 + (froth - .5) * 4.1 + (a.a - .5) * .96
                               + (b.r + c.g - 1) * .68);
         float whitecap = smoothstep(.113, .31, i.normalCrest.w + (lace - .53) * .123);
         float contact = 1 - smoothstep(.03, .58 + .58 * lace, contactDepth);
@@ -213,8 +226,12 @@ float4 OceanPS(OceanVertex i) : SV_Target
         }
         float foam = saturate(whitecap * smoothstep(.13, .77, lace) +
                               contact * (.23 + .77 * smoothstep(.09, .74, lace)));
-        water = lerp(water, float3(.8, .96, .99) * (.59 + .21 * sunColor.rgb * sunlight.w * visibility), foam);
+        water = lerp(water, white, foam);
     }
+    if (vesselShape.x > 0)
+        water = shipWater(water, i.eyeRelative, z, i.normalCrest.xyz, nv, lace, bump, white, footprint);
+    if (disturbanceInfo.x > 0)
+        water = disturbedWater(water, p, bump, uv, white, footprint);
     float fog = 1 - exp(-distance * detailOrigin.w);
     fog = max(fog, smoothstep(.69, .98, z / clipInfo.y));
     float facing = saturate(dot(-V, L));

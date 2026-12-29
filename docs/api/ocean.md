@@ -6,10 +6,10 @@ Use `renderer.setOcean({ enabled: true })` for an ordinary Nova scene. If your a
 
 ## Static deployment
 
-Install the full [Web SDK 0.11.1](https://github.com/Eric-Schecter/nova-render/releases/tag/v0.11.1) for GLB loading and automatic WebGL 2 fallback. Run the asset copy command again when upgrading from 0.11.0.
+Install the full [Web SDK 0.11.2](https://github.com/Eric-Schecter/nova-render/releases/tag/v0.11.2) for GLB loading and automatic WebGL 2 fallback. Run the asset copy command again when upgrading from an earlier version.
 
 ```sh
-npm install https://github.com/Eric-Schecter/nova-render/releases/download/v0.11.1/nova-render-web-0.11.1.tgz
+npm install https://github.com/Eric-Schecter/nova-render/releases/download/v0.11.2/nova-render-web-0.11.2.tgz
 npx nova-web-assets --out public/nova
 ```
 
@@ -161,6 +161,80 @@ await sail(2.5, 0, 0)
 
 Call `sail` once per animation frame, awaiting the previous call before starting another. Keep asset IDs and URLs stable to reuse geometry. Set the probe spacing to the actual hull dimensions. The interactive example's `floatingHull` in `web/examples/ocean.js` also handles imported pivots, scale and draft. This is kinematic following. For rigid-body buoyancy, sample at the transformed probe positions and apply forces through your physics engine. Call `renderer.dispose()` when finished.
 
+## Vessel interactions
+
+Web SDK 0.11.2 adds two optional, per-frame inputs on both backends. The same methods work on a renderer, a standalone WebGPU ocean pass or a WebGL 2 `OceanSurface`. Supply the pose after flotation and before drawing or calling `prepare`. Existing scenes without these calls keep the original water and allocate no mirror target.
+
+```js
+// Use the same world transform that positions the GLB in the sail() example.
+// For this trial, +X is forward and the waterline centre is the origin.
+function updateWake(ocean, world, speed, distanceSinceLaunch, contacts = []) {
+  ocean.setOceanVessel({
+    world, length: 21, beam: 5.7, speed,
+    wakeLength: Math.max(0, distanceSinceLaunch),
+    wake: true, bowFoam: true, reflection: true,
+  })
+  ocean.setOceanDisturbances(contacts)
+}
+
+// Inside sail(), before drawFrame(), for example at 4.5 m/s on a straight course.
+// Leave contacts empty for a sailboat without oars.
+updateWake(renderer, world, 4.5, Math.abs(x))
+```
+
+- `setOceanVessel(value)` replaces the single active hull. Pass `null` to remove it. The required `world` is a column-major rigid matrix (16 numbers or a Matrix4 with `elements`) centred at the waterline. Local +X is forward, +Y up, +Z starboard. Specify positive `length` and `beam` in metres. Apply any GLB pivot, axis or scale correction to the model separately.
+- `speed` is signed forward speed in m/s, default 0. Negative speed reverses the wash. Optional `pace` is a smoothed nonnegative speed for fading the stern wake. It defaults to the absolute speed. `wakeLength` caps the visible trail in metres and defaults to 1.5 hull lengths. Reset it to zero at launch or after teleporting. The V follows the current course. It does not retain the history of a turn.
+- `wake`, `bowFoam` and `reflection` default to true. Ocean `foam` gates the first two. Ocean `reflections` gates the mirror and environment. The mirror reuses opaque and masked geometry in a target one third of the viewport width and height, with independent depth. It reflects across `seaLevel` with wave distortion. In a multi-model WebGPU scene the capture includes other visible opaque geometry.
+- Optional `hullProfile: { width, height, pixels }` supplies an immutable R8 half-breadth chart. Each dimension is 1–2048. Use a tightly packed `Uint8Array` of width × height bytes. Texel coordinates follow `u = x / length + 0.5` and `v = y / (2 * beam) + 0.5` in hull space. A value of 255 means half a beam and zero is empty. Reuse the same pixels and replace the array when the shape changes. Without a chart the shader estimates a tapered waterline.
+- `setOceanDisturbances(contacts)` replaces up to 64 independent water contacts. Each has `position: [worldX, worldZ]`, positive `radius` in metres and `strength` in [0,1]. Clear with `[]` when blades leave the water. Contacts also work without a vessel. These effects change the rendered surface only. Buoyancy samples remain the deterministic Gerstner surface.
+
+For a generator with a packed local blade array, convert each XY pair representing hull XZ into world XZ. Use the same pose and time as the animated oars.
+
+```js
+function bladeContacts(world, strokes) {
+  const m = world.elements ?? world
+  const contacts = []
+  for (let i = 0; i < strokes.length; i += 4) {
+    const x = strokes[i], z = strokes[i + 1], strength = strokes[i + 3]
+    if (strength > 0) contacts.push({
+      position: [m[0] * x + m[8] * z + m[12], m[2] * x + m[10] * z + m[14]],
+      radius: strokes[i + 2], strength,
+    })
+  }
+  return contacts
+}
+```
+
+## Standalone WebGL 2
+
+For a custom pipeline, import `OceanSurface`, `createWebGL2OceanPass` and `createWebGL2ModelPass` from the package root. Use the same non-antialiased context as the model and supply the precompiled shader objects. The following assumes the model and its textures have been prepared on the model pass.
+
+```js
+import { OceanSurface, createWebGL2OceanPass } from '@nova/render-web'
+
+const surface = new OceanSurface()
+const water = createWebGL2OceanPass(gl, await (await fetch('/nova/ocean-webgl2.json')).json())
+surface.setOcean({ enabled: true, receiveShadows: true })
+
+function drawSea({ model, data, camera, light, world, time, speed, distance, contacts }) {
+  const width = gl.drawingBufferWidth, height = gl.drawingBufferHeight
+  surface.setOceanTime(time)
+  updateWake(surface, world, speed, distance, contacts)
+  const draw = (level) =>
+    model.draw(data, camera, width / height, 'pbr', light, null, undefined, world, level)
+  return water.draw(
+    surface,
+    { width, height, viewport: { x: 0, y: 0, width, height }, camera, light,
+      clear: [0, 0, 0, 1], hdr: false },
+    () => draw(),
+    (matrix) => model.drawCaster(data, matrix, world),
+    (level) => draw(level),
+  )
+}
+```
+
+The fifth callback renders the model from the mirrored camera. Omit it to skip the mirror. The result is a borrowed opaque depth texture, valid until the next draw, resize, context loss or disposal. The colour output is already display encoded. Remove any duplicate application-side wake or reflection composite. Call `water.dispose()` on teardown.
+
 ## Standalone pass
 
 `createOceanPass(device, options)` keeps your existing device, targets and frame submission. Pass **GPUTexture** objects. Finish the opaque render pass with both attachments stored. The water reads the opaque depth, draws the sky where depth is clear, then writes displaced water into the same colour and depth targets. Encode this before transparent composition, tone mapping and presentation.
@@ -237,4 +311,4 @@ Here `model` is your existing model view with the current transforms. The SDK ex
 
 Use a single AA method. Split AA comparison, the separate AO preview and path tracing are incompatible. The HLSL is shared source. This Web SDK does not enable native DX12, Vulkan or Metal ocean runtime passes.
 
-Reflections use sky and environment lighting. Opaque scene depth controls waterline occlusion, absorption and intersection foam. The current surface has no underwater view, refraction, SSR, dynamic planar capture, spectral FFT or physical ship wake.
+Reflections combine sky and environment lighting with optional vessel capture. The SDK reports `wakes`, `bowFoam`, `planarReflections`, `maxVessels` and `maxDisturbances`. The current surface has no underwater view, refraction, SSR, spectral FFT or fluid simulation.

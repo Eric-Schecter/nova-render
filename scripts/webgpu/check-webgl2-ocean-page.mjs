@@ -74,12 +74,37 @@ try {
     await ready(mode, actual)
   }
 
+  async function checkVesselUI() {
+    for (const [master, keys] of [
+      ['foam', ['wake', 'bowFoam']],
+      ['reflections', ['reflection']],
+    ]) {
+      await field(master).uncheck()
+      await host.locator('[data-field=' + keys[0] + ']:disabled').waitFor()
+      for (const k of keys) {
+        assert.equal(await field(k).isChecked(), false)
+        assert.equal(await field(k).isEnabled(), false)
+      }
+      await field(master).check()
+      await host.locator('[data-field=' + keys[0] + ']:enabled').waitFor()
+      for (const k of keys) assert.equal(await field(k).isChecked(), true)
+    }
+    for (const enabled of [true, false]) {
+      await field('oars').setChecked(enabled)
+      await page.waitForFunction(
+        (value) => document.querySelector('[data-ocean-demo]').oceanDemo.getState().oars === value,
+        enabled,
+      )
+    }
+  }
   await open('webgpu')
+  await checkVesselUI()
   const before = await snapshot()
   await shot('page-webgpu')
   await change('webgl2')
   assert.deepEqual(await snapshot(), before)
   await shot('page-webgl2')
+  await checkVesselUI()
   await change('webgpu')
   assert.deepEqual(await snapshot(), before)
   await change('auto', 'webgpu')

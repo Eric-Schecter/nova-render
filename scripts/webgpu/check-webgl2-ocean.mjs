@@ -2,6 +2,9 @@
 // files, including the SDK worker. No Vite or shader server is involved.
 // Add --1080p for the full-resolution run. Repeat with --gpu-timing for
 // hardware timestamps. Keep those samples separate from CPU wall times.
+// --vessel adds an interactions-off baseline and the Mariner trial with a
+// measured hull chart, wake and synthetic oar contacts. When repeating the
+// timed trial, --vessel --timing-only skips screenshots and lifecycle checks.
 import assert from 'node:assert/strict'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
@@ -13,11 +16,25 @@ const src = resolve(sdk || 'web', 'src')
 const shaders = sdk ? resolve(sdk, 'assets') : resolve('docs/public/generated')
 const fullHD = process.argv.includes('--1080p')
 const timed = process.argv.includes('--gpu-timing')
+const vessel = process.argv.includes('--vessel')
+const timingOnly = vessel && process.argv.includes('--timing-only')
+const imagesOnly = process.argv.includes('--images-only')
+assert(!(imagesOnly && timingOnly), 'Choose images or timing, not both exclusive flags')
 const out =
   process.env.NOVA_OCEAN_OUTPUT ||
-  'build/validation/webgl2-ocean' + (fullHD ? '/1080p' : '') + (timed ? '/gpu' : '')
+  'build/validation/webgl2-ocean' +
+    (vessel ? '/vessel' : '') +
+    (fullHD ? '/1080p' : '') +
+    (timed ? '/gpu' : '')
 const labels = { webgpu: 'WebGPU', webgl2: 'WebGL 2', auto: 'Auto · no WebGPU' }
 const views = { near: 'Sailing trial', low: 'Wave level', waterline: 'Hull contact' }
+if (vessel)
+  Object.assign(views, {
+    'base-near': 'Vessel effects off',
+    'base-wake': 'Wake view · effects off',
+    wake: 'Wake view · 4.5 m/s',
+    bow: 'Bow wave',
+  })
 const names = process.argv.includes('--webgpu-only') ? ['webgpu'] : Object.keys(labels)
 const setup = {
   width: fullHD ? 1920 : 960,
@@ -25,7 +42,8 @@ const setup = {
   time: 2.5,
   seed: 2026,
   quality: 'high',
-  speed: 2,
+  speed: vessel ? 4.5 : 2,
+  ...(vessel && { vessel: { wakeLength: 28, oarContacts: 6 } }),
   warmup: 12,
   rounds: 4,
   frames: 30,
@@ -117,7 +135,7 @@ try {
   })
   await page.goto(host)
   report.scene = await page.evaluate(async (setup) => {
-    const { floatingHull, oceanCamera, presets } = await import('/ocean.js')
+    const { floatingHull, oceanCamera, presets, marinerVessel } = await import('/ocean.js')
     const { direction, color, intensity, settings } = presets.voyage
     const light = { direction, color, intensity }
     const ocean = {
@@ -130,6 +148,42 @@ try {
       foam: true,
     }
     const ship = { id: 'ship', url: '/Mariner.glb', sourceSpace: true }
+    function interact(renderer, world, time, { baseline, noOars, vessel }) {
+      if (!world || baseline) {
+        renderer.setOceanVessel(null)
+        renderer.setOceanDisturbances([])
+        return
+      }
+      renderer.setOceanVessel({
+        ...marinerVessel(world),
+        speed: setup.speed,
+        wakeLength: setup.vessel.wakeLength,
+        wake: true,
+        bowFoam: true,
+        reflection: true,
+        ...vessel,
+      })
+      // Mariner has no animated oars. Drive three symmetric pairs of local
+      // contact points through a stroke, transformed with the same hull pose.
+      const contacts = []
+      if (!noOars) {
+        const phase = (time - setup.time) * 3.5
+        for (let i = 0; i < setup.vessel.oarContacts / 2; i++) {
+          const x = 3.2 * (i - 1) - 0.85 * Math.sin(phase)
+          for (const z of [-4.2, 4.2]) {
+            contacts.push({
+              position: [
+                world[12] + x * world[0] + z * world[8],
+                world[14] + x * world[2] + z * world[10],
+              ],
+              radius: 0.79,
+              strength: Math.max(0, Math.cos(phase)),
+            })
+          }
+        }
+      }
+      renderer.setOceanDisturbances(contacts)
+    }
     window.renderers = {}
     window.frame = async (
       renderer,
@@ -138,12 +192,13 @@ try {
       travel = 0,
       boat = true,
       timer,
+      change = {},
     ) => {
       renderer.setOceanTime(time)
-      if (boat) {
-        const world = floatingHull(renderer, travel, 0)
-        await renderer.setScene([ship], [{ id: 'ship', assetId: 'ship', world }])
-      } else await renderer.setScene([], [])
+      const world = boat && floatingHull(renderer, travel, 0)
+      if (setup.vessel) interact(renderer, world, time, change)
+      if (boat) await renderer.setScene([ship], [{ id: 'ship', assetId: 'ship', world }])
+      else await renderer.setScene([], [])
       const camera = oceanCamera(view)
       camera.position[0] += travel
       renderer.setViewCamera(camera)
@@ -151,7 +206,13 @@ try {
       if ((await renderer.drawFrame(timer?.end)) !== 'rendered') throw Error('Frame skipped')
     }
     window.scene = { light, ocean, ship, setup }
-    return { light, ocean, ship, camera: oceanCamera() }
+    const scene = { light, ocean, ship, camera: oceanCamera() }
+    if (setup.vessel) {
+      const { length, beam, hullProfile } = marinerVessel()
+      scene.vessel = { length, beam, profile: [hullProfile.width, hullProfile.height] }
+      scene.wakeCamera = oceanCamera('wake')
+    }
+    return scene
   }, setup)
   for (const name of names) {
     const info = await page.evaluate(async (name) => {
@@ -223,7 +284,7 @@ try {
             })
           }
           r.setOcean({ ...ocean, ...change.settings })
-          await window.frame(r, view, change.time ?? setup.time, 0, change.boat)
+          await window.frame(r, view, change.time ?? setup.time, 0, change.boat, null, change)
         }
       },
       { view, change },
@@ -248,33 +309,56 @@ try {
       const masks = {}
       for (const name of names) {
         masks[name] = new Uint8Array(setup.width * setup.height)
-        effects[name] = compare(frames[name], captures[view][name], masks[name])
+        effects[name] = compare(frames[name], captures[change.reference ?? view][name], masks[name])
       }
-      if (masks.webgl2 && mode !== 'restored') {
+      if (masks.webgl2 && mode !== 'restored' && mode !== 'idle-no-foam') {
         const intersection = masks.webgpu.reduce((n, v, i) => n + (v & masks.webgl2[i]), 0)
         const union =
           effects.webgpu.changedPixelsAbove3 + effects.webgl2.changedPixelsAbove3 - intersection
         report.effectMaskIoU[mode] = union ? intersection / union : 0
       }
+      if (mode !== 'stopped') delete captures[mode]
     }
     console.log(
       mode,
       report.images[mode]?.webgpuVsWebgl2 ?? report.effects[mode]?.webgpu ?? 'captured',
     )
   }
-  await capture('near')
-  await page.locator('main').screenshot({ path: out + '/fallback.png' })
-  await capture('low')
-  await capture('waterline')
-  await capture('above')
-  await capture('no-reflections', 'low', { settings: { reflections: false } })
-  await capture('no-shadows', 'above', { settings: { receiveShadows: false } })
-  await capture('no-foam', 'waterline', { settings: { foam: false } })
-  await capture('moving', 'waterline', { time: setup.time + 1 })
-  await capture('no-ship', 'near', { boat: false })
-  await capture('restored', 'near')
+  if (!timingOnly) {
+    await capture('near')
+    await page.locator('main').screenshot({ path: out + '/fallback.png' })
+    if (vessel) {
+      await capture('base-near', 'near', { baseline: true })
+      await capture('wake')
+      await capture('base-wake', 'wake', { baseline: true })
+      await capture('no-wake', 'wake', { vessel: { wake: false } })
+      await capture('slow', 'wake', { vessel: { speed: 1.2 } })
+      await capture('no-oars', 'wake', { noOars: true })
+      await capture('stopped', 'wake', { vessel: { speed: 0 } })
+      await capture('idle-no-foam', 'wake', {
+        reference: 'stopped',
+        vessel: { speed: 0, bowFoam: false, wake: false },
+      })
+      await capture('bow')
+      await capture('base-bow', 'bow', { baseline: true })
+      await capture('low')
+      await capture('no-mirror', 'near', { vessel: { reflection: false } })
+      await capture('waterline')
+      await capture('no-bow', 'waterline', { vessel: { bowFoam: false } })
+    } else {
+      await capture('low')
+      await capture('waterline')
+      await capture('above')
+      await capture('no-reflections', 'low', { settings: { reflections: false } })
+      await capture('no-shadows', 'above', { settings: { receiveShadows: false } })
+      await capture('no-foam', 'waterline', { settings: { foam: false } })
+      await capture('moving', 'waterline', { time: setup.time + 1 })
+      await capture('no-ship', 'near', { boat: false })
+    }
+    await capture('restored', 'near')
+  }
 
-  if (names.includes('webgl2') && !setup.gpuTiming) {
+  if (!timingOnly && names.includes('webgl2') && !setup.gpuTiming) {
     const restored = await page.evaluate(async () => {
       const canvas = document.getElementById('webgl2')
       const ext = canvas.getContext('webgl2').getExtension('WEBGL_lose_context')
@@ -300,14 +384,17 @@ try {
 
   // Interleave AB and BA. Keep images, browser automation and rAF out of
   // the timing loop. Advance the same simulated time regardless of frame rate.
-  if (!process.argv.includes('--images-only')) {
+  if (!imagesOnly) {
     report.metric = setup.gpuTiming
       ? 'GPU ms, WebGPU timestamp span vs WebGL 2 TIME_ELAPSED_EXT through final blit. Separate run, no presentation.'
       : 'Wall ms including ocean clock, hull probes and transform, camera and drawFrame through GPU completion notification. Excludes presentation. Not GPU-only.'
     report.rawMs = await page.evaluate(async () => {
       const { setup } = window.scene
       const { auto, ...renderers } = window.renderers
-      const order = Object.keys(renderers)
+      const order = Object.keys(renderers).flatMap((name) => {
+        const active = { name, key: name }
+        return setup.vessel ? [{ name, key: name + '-base', baseline: true }, active] : [active]
+      })
       const samples = {}
       let timer
       if (setup.gpuTiming && renderers.webgl2) {
@@ -327,13 +414,17 @@ try {
           dispose: () => gl.deleteQuery(query),
         }
       }
-      for (const name of order) {
-        samples[name] = []
-        for (let i = 0; i < setup.warmup; i++) await window.frame(renderers[name])
+      for (const { name, key, baseline } of order) {
+        samples[key] = []
+        for (let i = 0; i < setup.warmup; i++)
+          await window.frame(renderers[name], 'near', setup.time, 0, true, null, { baseline })
       }
       for (let round = 0; round < setup.rounds; round++) {
-        for (const name of round % 2 ? [...order].reverse() : order) {
+        for (const { name, key, baseline } of round % 2 ? [...order].reverse() : order) {
           const values = []
+          // Reallocate or release reflection targets outside steady-state timing.
+          if (setup.vessel)
+            await window.frame(renderers[name], 'near', setup.time, 0, true, null, { baseline })
           for (let i = 0; i < setup.frames; i++) {
             const t = (round * setup.frames + i) / 60
             const start = performance.now()
@@ -345,6 +436,7 @@ try {
               setup.speed * t,
               true,
               glTimer,
+              { baseline },
             )
             if (!setup.gpuTiming) values.push(performance.now() - start)
             else if (glTimer) values.push(await glTimer.result())
@@ -354,7 +446,7 @@ try {
               values.push(timing.gpuSpanMs)
             }
           }
-          samples[name].push(values)
+          samples[key].push(values)
         }
       }
       timer?.dispose()
@@ -371,8 +463,8 @@ try {
     }
     console.log(report.metric, report.timing)
   }
-  await capture('environment', 'near', { environment: true })
-  if (names.includes('webgl2')) {
+  if (!timingOnly) await capture('environment', 'near', { environment: true })
+  if (!timingOnly && names.includes('webgl2')) {
     report.lifecycle = await page.evaluate(async () => {
       const r = window.renderers.webgl2
       const canvas = document.getElementById('webgl2')
@@ -417,6 +509,7 @@ try {
   }
   await page.evaluate(async (sheet) => {
     for (const r of Object.values(window.renderers)) r.dispose()
+    if (!sheet.length) return
     const article = document.createElement('article')
     document.body.replaceChildren(article)
     for (const { title, image } of sheet) {
@@ -428,7 +521,7 @@ try {
       article.append(section)
     }
   }, sheet)
-  await page.locator('article').screenshot({ path: out + '/comparison.png' })
+  if (sheet.length) await page.locator('article').screenshot({ path: out + '/comparison.png' })
   await writeFile(out + '/report.json', JSON.stringify(report, null, 2) + '\n')
   assert.deepEqual(errors, [])
   for (const [mode, { webgpuVsWebgl2: diff, forcedVsAuto: fallback }] of Object.entries(
@@ -442,7 +535,8 @@ try {
   }
   for (const [mode, effects] of Object.entries(report.effects)) {
     for (const [name, diff] of Object.entries(effects)) {
-      if (mode === 'restored') assert(diff.rgb8MAE < 0.01, name + ' scene did not restore')
+      if (mode === 'restored' || mode === 'idle-no-foam')
+        assert(diff.rgb8MAE < 0.01, name + ' scene did not match for ' + mode)
       else assert(diff.changedPixelsAbove3 > 100, name + ' had no visible change for ' + mode)
     }
   }

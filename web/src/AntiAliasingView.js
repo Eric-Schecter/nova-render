@@ -975,7 +975,7 @@ export async function createAntiAliasingView({
     check()
     let encoder = device.createCommandEncoder()
     device.pushErrorScope('validation')
-    const timed = device.features.has('timestamp-query') && (passes.length + (oceanTarget ? 4 : 1)) * 2 <= 256
+    const timed = device.features.has('timestamp-query') && (passes.length + (oceanTarget ? 5 : 1)) * 2 <= 256
     if (timed && !timingQueries) {
       timingQueries = device.createQuerySet({ type: 'timestamp', count: 256 })
       timingResolve = device.createBuffer({ size: 2048, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC })

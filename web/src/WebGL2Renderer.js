@@ -337,6 +337,14 @@ class WebGL2Renderer {
     this.#check()
     this.#ocean.setOceanTime(seconds)
   }
+  setOceanVessel(value) {
+    this.#check()
+    this.#ocean.setOceanVessel(value)
+  }
+  setOceanDisturbances(values) {
+    this.#check()
+    this.#ocean.setOceanDisturbances(values)
+  }
   sampleOcean(x, z) {
     this.#check()
     return this.#ocean.sampleOcean(x, z)
@@ -488,7 +496,7 @@ class WebGL2Renderer {
     this.#orbitControls?.dispose()
     this.#orbitControls = undefined
   }
-  #drawModel(v, camera, world) {
+  #drawModel(v, camera, world, mirrorLevel) {
     if (!this.#model && !this.#environment) return
     this.#pass().draw(
       this.#model ?? empty,
@@ -499,6 +507,7 @@ class WebGL2Renderer {
       this.#environment,
       this.#environmentSettings,
       world,
+      mirrorLevel,
     )
   }
   drawFrame(onSubmitted) {
@@ -540,6 +549,7 @@ class WebGL2Renderer {
           this.#model &&
             this.#casts &&
             ((matrix) => modelPass.drawCaster(this.#model, matrix, world)),
+          this.#model && ((level) => this.#drawModel(v, camera, world, level)),
         )
       } else {
         gl.viewport(v.x, size.height - v.y - v.height, v.width, v.height)

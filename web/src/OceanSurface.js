@@ -11,7 +11,16 @@ import {
   sampleOceanBatchAt,
 } from './OceanWaves.js'
 
-export const frameBytes = 33 * 16
+import {
+  vesselRegisters,
+  maxDisturbances,
+  oceanVessel,
+  oceanDisturbances,
+  writeOceanInteractions,
+} from './OceanVessel.js'
+
+const baseRegisters = 33
+export const frameBytes = (baseRegisters + vesselRegisters) * 16
 
 export function oceanCapabilities() {
   return {
@@ -30,7 +39,11 @@ export function oceanCapabilities() {
     underwater: false,
     refraction: false,
     screenSpaceReflections: false,
-    wakes: false,
+    wakes: true,
+    bowFoam: true,
+    planarReflections: true,
+    maxVessels: 1,
+    maxDisturbances,
   }
 }
 const unit = (a) => a.map((x) => x / Math.hypot(...a))
@@ -69,6 +82,14 @@ export class OceanSurface {
   time = 0
   waves = buildOceanWaves(this.settings, 0)
 
+  vessel = null
+  disturbances = []
+  setOceanVessel(value) {
+    this.vessel = oceanVessel(value)
+  }
+  setOceanDisturbances(values) {
+    this.disturbances = oceanDisturbances(values)
+  }
   setOcean(value) {
     const next = copyOceanSettings(value, this.settings)
     this.waves = buildOceanWaves(next, this.time)
@@ -100,7 +121,7 @@ export class OceanSurface {
     const points = Float32Array.from(positions.flatMap((p) => [p[0] - x, p[1] - z]))
     return { args, points, count: positions.length }
   }
-  frame(frame, viewport, mipCount, hasCaster) {
+  frame(frame, viewport, mipCount, hasCaster, hasMirror = false) {
     const { settings: s, time, waves } = this
     const { environment = defaultEnvironment(), shadows = {}, hdr = true } = frame
     const { c, right, up, forward } = cameraBasis(frame.camera)
@@ -178,6 +199,21 @@ export class OceanSurface {
       ],
       64,
     )
+    writeOceanInteractions(
+      uniform,
+      baseRegisters * 4,
+      c.position,
+      this.vessel,
+      this.disturbances,
+      hasMirror && s.reflections && !!this.vessel?.reflection,
+    )
+    if (this.vessel?.wake && this.vessel.pace > 0) {
+      // Use the waterline at the ship, not the height of each distant
+      // wake fragment in a pitching ship frame.
+      const { world, beam } = this.vessel
+      const clearance = Math.abs(this.sampleOcean(world[12], world[14]).height - world[13])
+      uniform[baseRegisters * 4 + 21] = Math.max(0, Math.min(1, (0.7 - clearance / beam) / 0.32))
+    }
     return { uniform, matrix, extent, size, caster }
   }
 }

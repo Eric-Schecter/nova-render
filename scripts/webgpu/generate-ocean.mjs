@@ -2,10 +2,9 @@ import { readFile, writeFile, mkdir } from 'node:fs/promises'
 import { compile, readMaterialShader } from './compiler.mjs'
 
 const read = (name) => readFile('render/shaders/' + name, 'utf8')
-const source = (await read('ocean.hlsl')).replace(
-  '#include "ocean-waves.hlsli"',
-  await read('ocean-waves.hlsli'),
-)
+const source = (await read('ocean.hlsl'))
+  .replace('#include "ocean-waves.hlsli"', await read('ocean-waves.hlsli'))
+  .replace('#include "ocean-vessel.hlsli"', await read('ocean-vessel.hlsli'))
 const depth = await read('ocean-depth.hlsl')
 async function pair(text, prefix, options = {}) {
   const { vert, frag } = await compile(text, {

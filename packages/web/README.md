@@ -3,7 +3,7 @@
 Install the release archive and copy its matching precompiled runtime assets.
 
 ```sh
-npm install https://github.com/Eric-Schecter/nova-render/releases/download/v0.11.1/nova-render-web-0.11.1.tgz
+npm install https://github.com/Eric-Schecter/nova-render/releases/download/v0.11.2/nova-render-web-0.11.2.tgz
 npx nova-web-assets --out public/nova
 ```
 
@@ -46,7 +46,9 @@ apps should pass the complete packaged shader object or use the built-in view fa
 No public distribution license has been assigned (`UNLICENSED`). Third-party notices
 are in `licenses/`. The generated package is private to prevent accidental publishing.
 
-## 0.11.1 · Ocean on WebGPU and WebGL 2
+## 0.11.2 · Ocean on WebGPU and WebGL 2
+
+For bow spray, a speed-dependent V wake and wave-distorted planar reflections, call `setOceanVessel({ world, length, beam, speed })` each frame. Pass up to 64 blade contacts to `setOceanDisturbances([{ position: [x, z], radius, strength }])`. Clear with `setOceanVessel(null)` and `setOceanDisturbances([])`. The package also exports `OceanSurface`, `createWebGL2OceanPass` and `createWebGL2ModelPass`. See `Ocean.md` for the hull profile and mirrored draw callback.
 
 The opt-in ocean shares the model camera, scene depth and lighting.
 Set time in seconds before sampling or drawing. Heights are world-space Y values.

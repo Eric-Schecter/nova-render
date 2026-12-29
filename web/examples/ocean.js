@@ -74,6 +74,8 @@ const views = {
   low: ['Wave level', [15, 1.44, 25], [0, 3, 0]],
   above: ['Overhead', [5, 45, 12], [0, 0, 0]],
   waterline: ['Hull detail', [8, 2.18, 11], [3, 0.85, 0]],
+  bow: ['Bow wave', [19, 7, 10], [7, 0.9, 0]],
+  wake: ['Stern & wake', [-53, 21, 32], [-12, 5, 0]],
 }
 const clamp = (x, min, max) => Math.max(min, Math.min(max, x))
 const cross = ([x, y, z], [a, b, c]) => [y * c - z * b, z * a - x * c, x * b - y * a]
@@ -118,20 +120,7 @@ export const oceanCamera = (name = 'near', ship = true) => cameraOf(orbitOf(name
 
 // Five world-space waterline probes fit a local plane. This is a kinematic
 // approximation for previewing heave, pitch and roll, without a physics engine.
-export function floatingHull(
-  renderer,
-  x,
-  z,
-  {
-    length = 20,
-    beam = 5,
-    scale = 1,
-    pivot = [0, 0, 0],
-    alongZ = false,
-    draft = 0,
-    floating = true,
-  } = {},
-) {
+function hullPose(renderer, x, z, { length = 20, beam = 5, draft = 0, floating = true }) {
   const a = length * 0.31,
     b = beam * 0.38
   const [mid, fore, aft, starboard, port] = floating
@@ -150,12 +139,89 @@ export function floatingHull(
   const up = unit([-along, 1, -across])
   const bow = unit([1, along, 0])
   const side = cross(bow, up)
-  const axes = alongZ ? [side.map((v) => -v), up, bow] : [bow, up, side]
   const height = (2 * mid + fore + aft + port + starboard) / 6 - draft
-  const origin = [x, height, z].map(
-    (v, k) => v - scale * axes.reduce((sum, axis, i) => sum + axis[k] * pivot[i], 0),
-  )
+  return [...bow, 0, ...up, 0, ...side, 0, x, height, z, 1]
+}
+
+// The interaction frame always uses metres and a +X bow. Only the GLB draw
+// transform needs the imported pivot, asset scale and axis correction.
+function modelAt(pose, { scale = 1, pivot, alongZ }) {
+  if (!pivot && !alongZ && scale === 1) return pose
+  const bow = pose.slice(0, 3),
+    up = pose.slice(4, 7),
+    side = pose.slice(8, 11)
+  const axes = alongZ ? [side.map((v) => -v), up, bow] : [bow, up, side]
+  const origin = pose
+    .slice(12, 15)
+    .map((v, k) => v - scale * axes.reduce((sum, axis, i) => sum + axis[k] * (pivot?.[i] ?? 0), 0))
   return [...axes.flatMap((axis) => [...axis.map((v) => v * scale), 0]), ...origin, 1]
+}
+
+export function floatingHull(renderer, x, z, options = {}) {
+  return modelAt(hullPose(renderer, x, z, options), options)
+}
+
+// Mariner's planked hull runs from x = -10 to +11. Derive the waterline
+// from the sections in generate-ocean-boat.mjs, excluding the bowsprit,
+// guns and rigging. Reuse the same R8 chart through all animation frames.
+const marinerLength = 21,
+  marinerBeam = 5.7
+let profile
+function marinerProfile() {
+  const width = 256,
+    height = 128
+  const pixels = new Uint8Array(width * height)
+  const heights = [-2.35, -1.98, -1.4, -0.72, -0.08, 0.14, 0.42, 0.6, 1.32, 2.34]
+  const spans = [0.04, 0.33, 0.63, 0.85, 0.95, 0.97, 0.99, 1, 1.02, 0.98]
+  for (let row = 0; row < height; ++row) {
+    const y = ((row + 0.5) / height - 0.5) * marinerBeam * 2
+    if (y < heights[0]) continue
+    for (let col = 0; col < width; ++col) {
+      const station = ((col + 0.5) / width) * marinerLength - 10
+      const rake = Math.sign(station) * Math.max(0, Math.abs(station) - 6)
+      const x = station + rake * (1 / (1 + Math.min(y, 0) * 0.18) - 1)
+      if (x < -10 || x > 11) continue
+      const deck = 2.3 + 0.65 * (Math.abs(x) / 10.5) ** 3 + Math.max(0, -x - 5) * 0.18
+      const section = y > 0 ? (y * 2.34) / deck : y
+      const j = heights.findIndex((h) => h >= section)
+      if (j < 1) continue
+      const t = (section - heights[j - 1]) / (heights[j] - heights[j - 1])
+      const girth = spans[j - 1] * (1 - t) + spans[j] * t
+      const taper = Math.sqrt(1 - (Math.abs(x) / 12) ** 2.6) * Math.min(1, (11 - x) / 5) ** 0.56
+      pixels[row * width + col] = Math.round(255 * Math.min(1, taper * girth))
+    }
+  }
+  return { width, height, pixels }
+}
+
+export function marinerVessel(pose = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]) {
+  const world = pose.slice()
+  for (let i = 0; i < 3; ++i) world[12 + i] += 0.5 * pose[i]
+  profile ??= marinerProfile()
+  return { world, length: marinerLength, beam: marinerBeam, hullProfile: profile }
+}
+
+// Mariner has no animated oars. Use three virtual pairs to demonstrate
+// submitting only the blades currently below the local wave height.
+function oarContacts(renderer, { world, length, beam }, time) {
+  const strokes = []
+  const phase = (2 * Math.PI * time) / 1.8
+  for (const side of [-1, 1]) {
+    for (const row of [-1, 0, 1]) {
+      const p = phase + row * 0.14
+      const x = length * 0.13 * row + beam * 0.22 * Math.cos(p)
+      const z = side * beam * (0.79 + 0.04 * Math.sin(p))
+      const [px, py, pz] = [0, 1, 2].map((i) => world[12 + i] + x * world[i] + z * world[8 + i])
+      const depth = renderer.sampleOcean(px, pz).height - py + beam * (0.16 * Math.sin(p) - 0.04)
+      if (depth > 0)
+        strokes.push({
+          position: [px, pz],
+          radius: beam * 0.18,
+          strength: Math.min(1, depth / (beam * 0.08)),
+        })
+    }
+  }
+  return strokes
 }
 
 const sliders = [
@@ -176,6 +242,12 @@ const toggles = {
   shadows: 'Water shadows',
   selfShadows: 'Hull self-shadow',
   smaa: 'SMAA',
+}
+const vesselToggles = {
+  bowFoam: 'Bow foam',
+  wake: 'V-shaped wake',
+  reflection: 'Hull reflection',
+  oars: 'Simulated oar strokes',
 }
 const backends = { auto: 'Auto', webgpu: 'WebGPU', webgl2: 'WebGL 2' }
 // HTML color inputs use sRGB. The SDK accepts linear colors.
@@ -228,6 +300,11 @@ const markup = `
     <input hidden type="file" accept=".glb" aria-label="Choose a GLB vessel">
     <button type="button" data-default>Restore Mariner</button>
   </div>
+  <div class="nv-toggles" role="group" aria-label="Ship and water">
+    ${Object.entries(vesselToggles)
+      .map(([k, v]) => `<label><input data-field="${k}" type="checkbox"> ${v}</label>`)
+      .join('')}
+  </div>
   <div role="alert" data-error></div>
   <div class="nv-sliders">
     ${sliders.map(([key, label, min, max, step]) => `<label for="nv-${key}">${label}<output for="nv-${key}"></output><input id="nv-${key}" data-field="${key}" type="range" min="${min}" max="${max}" step="${step}"></label>`).join('')}
@@ -264,9 +341,11 @@ export async function mountOceanDemo(host, { createRenderer, shaderDirectory, bo
     playing = true,
     boat = true,
     floating = true
-  let speed = 0,
+  const effects = { bowFoam: true, wake: true, reflection: true, oars: false }
+  let speed = 4,
     draft = 0,
-    travel = 0,
+    travel = speed * time,
+    wakeStart = 0,
     selfShadows = false,
     smaa = true,
     shipName = 'Mariner',
@@ -313,6 +392,17 @@ export async function mountOceanDemo(host, { createRenderer, shaderDirectory, bo
     query('[data-ship]').checked = boat
     query('[data-floating]').checked = floating
     query('[data-floating]').disabled = !boat
+    for (const k in vesselToggles) {
+      const el = query(`[data-field="${k}"]`)
+      const master = k === 'reflection' ? 'reflections' : k === 'oars' ? null : 'foam'
+      el.disabled = !boat || (master !== null && !settings[master])
+      el.checked = !el.disabled && effects[k]
+      el.parentElement.title = !boat
+        ? 'Enable Vessel'
+        : el.disabled
+          ? 'Enable ' + toggles[master]
+          : ''
+    }
     query('[data-default]').disabled = !localURL
     query('[data-seed]').value = settings.seed
     const values = {
@@ -338,10 +428,32 @@ export async function mountOceanDemo(host, { createRenderer, shaderDirectory, bo
   async function drawScene(target) {
     target.setOceanTime(time)
     if (boat) {
-      const world = floatingHull(target, travel, 0, { ...hull, draft, floating })
+      const pose = hullPose(target, travel, 0, { ...hull, draft, floating })
+      const world = modelAt(pose, hull)
       await target.setScene([asset], [{ id: 'ship', assetId: 'ship', world }])
-    } else if (target === renderer && loaded) {
-      await target.setScene([], [])
+      const vessel = localURL
+        ? { world: pose, length: hull.length, beam: hull.beam }
+        : marinerVessel(pose)
+      // A stationary hull can clear the sea completely as the tide falls.
+      const gap = pose[13] - target.sampleOcean(travel, 0).height
+      const immersion = clamp((0.41 - Math.abs(gap) / vessel.beam) / 0.16, 0, 1)
+      if (!immersion || !speed) wakeStart = travel
+      target.setOceanVessel({
+        ...vessel,
+        speed: speed * immersion,
+        wakeLength: Math.max(0, travel - wakeStart),
+        bowFoam: effects.bowFoam,
+        wake: effects.wake,
+        reflection: effects.reflection,
+      })
+      target.setOceanDisturbances(
+        effects.oars && immersion ? oarContacts(target, vessel, time) : [],
+      )
+    } else {
+      wakeStart = travel
+      target.setOceanVessel(null)
+      target.setOceanDisturbances([])
+      if (target === renderer && loaded) await target.setScene([], [])
     }
     // Keep a fixed eye height on a non-floating hull to inspect the tide.
     const level = boat && !floating ? 0 : target.getOceanSettings().seaLevel
@@ -444,6 +556,7 @@ export async function mountOceanDemo(host, { createRenderer, shaderDirectory, bo
       }
       if (patch.boat !== undefined) boat = patch.boat
       if (patch.floating !== undefined) floating = patch.floating
+      for (const k in vesselToggles) if (patch[k] !== undefined) effects[k] = patch[k]
       if (patch.camera !== undefined || patch.boat !== undefined || patch.preset === 'voyage') {
         view = patch.camera ?? view
         orbit = orbitOf(view, boat)
@@ -457,6 +570,7 @@ export async function mountOceanDemo(host, { createRenderer, shaderDirectory, bo
       if (patch.time !== undefined) {
         time = patch.time
         travel = time * speed
+        wakeStart = 0
       }
       if (patch.draft !== undefined) draft = patch.draft
       syncPanel()
@@ -494,6 +608,7 @@ export async function mountOceanDemo(host, { createRenderer, shaderDirectory, bo
         floating = true
         draft = 0
         travel = 0
+        wakeStart = 0
         view = 'near'
         orbit = orbitOf(view, boat)
         syncPanel()
@@ -628,7 +743,11 @@ export async function mountOceanDemo(host, { createRenderer, shaderDirectory, bo
         v = el.type === 'checkbox' ? el.checked : Number(el.value)
       if (k === 'direction')
         edit({ settings: { windDirection: [Math.cos(v * rad), Math.sin(v * rad)] } })
-      else if (['draft', 'speed', 'shadows', 'selfShadows', 'smaa'].includes(k)) edit({ [k]: v })
+      else if (
+        k in vesselToggles ||
+        ['draft', 'speed', 'shadows', 'selfShadows', 'smaa'].includes(k)
+      )
+        edit({ [k]: v })
       else edit({ settings: { [k]: v } })
     })
   }
@@ -659,6 +778,7 @@ export async function mountOceanDemo(host, { createRenderer, shaderDirectory, bo
     speed,
     draft,
     travel,
+    ...effects,
     shadows:
       renderer.getOceanSettings().receiveShadows ??
       (renderer.getBackend() === 'webgpu' && selfShadows),

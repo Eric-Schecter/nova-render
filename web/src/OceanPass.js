@@ -1,5 +1,6 @@
 import { oceanGrid, oceanDetail } from './OceanGeometry.js'
 import { OceanSurface, decodeOceanSamples, frameBytes, oceanCapabilities } from './OceanSurface.js'
+import { mirrorOceanScene } from './OceanVessel.js'
 export { oceanCapabilities }
 
 const cache = new WeakMap()
@@ -44,13 +45,23 @@ export function createOceanPass(device, { shaderDirectory = '/generated/' } = {}
     grid,
     shadow,
     snapshot,
+    mirror,
+    profile,
     queryPipeline,
     pendingFrame
   const check = () => {
     if (disposed) throw Error('Ocean pass disposed')
   }
   const getCode = () => shaders(device, shaderDirectory)
+  function releaseMirror() {
+    mirror?.color.destroy()
+    mirror?.depth.destroy()
+    mirror = null
+  }
   function release() {
+    releaseMirror()
+    profile?.texture.destroy()
+    profile = null
     pendingFrame = null
     grid?.vertices.destroy()
     grid?.indices.destroy()
@@ -60,7 +71,15 @@ export function createOceanPass(device, { shaderDirectory = '/generated/' } = {}
     snapshot?.destroy()
     snapshot = null
     if (gpu) {
-      for (const r of [gpu.constants, gpu.casterUniform, gpu.detail, gpu.blankCube, gpu.white])
+      for (const r of [
+        gpu.constants,
+        gpu.casterUniform,
+        gpu.mirrorUniform,
+        gpu.detail,
+        gpu.blankCube,
+        gpu.white,
+        gpu.empty,
+      ])
         r.destroy()
       gpu = null
     }
@@ -81,6 +100,9 @@ export function createOceanPass(device, { shaderDirectory = '/generated/' } = {}
         { binding: 4, visibility, texture: { viewDimension: 'cube' } },
         { binding: 5, visibility, texture: { sampleType: 'depth' } },
         { binding: 6, visibility, sampler: { type: 'comparison' } },
+        { binding: 9, visibility, texture: {} },
+        { binding: 10, visibility, texture: { sampleType: 'unfilterable-float' } },
+        { binding: 11, visibility, texture: {} },
       ],
     })
     const uniform = (label, size) =>
@@ -91,6 +113,12 @@ export function createOceanPass(device, { shaderDirectory = '/generated/' } = {}
       pipelines: new Map(),
       constants: uniform('Ocean frame', frameBytes),
       casterUniform: uniform('Ocean caster uniforms', 384),
+      mirrorUniform: uniform('Ocean reflected camera', 384),
+      empty: device.createTexture({
+        size: [1, 1],
+        format: 'rgba8unorm',
+        usage: GPUTextureUsage.TEXTURE_BINDING,
+      }),
       detail: oceanDetail(device),
       blankCube: device.createTexture({
         size: [1, 1, 6],
@@ -127,6 +155,48 @@ export function createOceanPass(device, { shaderDirectory = '/generated/' } = {}
         }),
       )
     return store.get(key)
+  }
+  function prepareVessel(viewport, caster, reflected, hdr) {
+    const chart = surface.vessel?.hullProfile
+    if (
+      profile &&
+      (profile.pixels !== chart?.pixels ||
+        profile.texture.width !== chart.width ||
+        profile.texture.height !== chart.height)
+    ) {
+      profile.texture.destroy()
+      profile = null
+    }
+    if (chart && !profile) {
+      const { width, height, pixels } = chart
+      const texture = device.createTexture({
+        label: 'Hull breadth',
+        size: [width, height],
+        format: 'r8unorm',
+        usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
+      })
+      device.queue.writeTexture({ texture }, pixels, { bytesPerRow: width }, [width, height])
+      profile = { pixels, texture }
+    }
+    const width = Math.ceil(viewport.width / 3),
+      height = Math.ceil(viewport.height / 3)
+    if (mirror && (!reflected || mirror.color.width !== width || mirror.color.height !== height))
+      releaseMirror()
+    if (!reflected) return
+    if (!mirror) {
+      const target = (format) =>
+        device.createTexture({
+          label: 'Ocean mirror ' + format,
+          size: [width, height],
+          format,
+          usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
+        })
+      mirror = { color: target('rgba16float'), depth: target('depth32float') }
+    }
+    const scene = mirrorOceanScene(caster.uniform, surface.settings.seaLevel)
+    // Match the ocean's radiometric output even for an app-owned HDR pass.
+    scene[63] = +hdr
+    device.queue.writeBuffer(gpu.mirrorUniform, 0, scene)
   }
   async function prepare(frame) {
     check()
@@ -181,13 +251,17 @@ export function createOceanPass(device, { shaderDirectory = '/generated/' } = {}
     gpu ??= allocate()
     const inputs = model?.oceanInputs()
     const env = environmentTexture ?? inputs?.environment
+    const reflect =
+      surface.settings.reflections &&
+      surface.vessel?.reflection &&
+      inputs?.caster?.reflectionPipeline
     const {
       uniform,
       matrix,
       extent,
       size,
       caster: casts,
-    } = surface.frame(frame, viewport, env?.mipLevelCount, !!inputs?.caster)
+    } = surface.frame(frame, viewport, env?.mipLevelCount, !!inputs?.caster, !!reflect)
     const caster = casts && inputs.caster
     const drawSky = sky && !inputs?.environment
     const copy =
@@ -225,9 +299,10 @@ export function createOceanPass(device, { shaderDirectory = '/generated/' } = {}
           depthCompare: background ? 'equal' : 'less',
         },
       }))
-    const [water, skyPipeline, casterPipeline, depthPipeline] = await Promise.all([
+    const [water, skyPipeline, mirrorPipeline, casterPipeline, depthPipeline] = await Promise.all([
       surfacePipeline('Ocean', false),
       drawSky && surfacePipeline('OceanSky', true),
+      reflect && inputs.caster.reflectionPipeline(),
       caster &&
         pipeline('caster', () => ({
           label: 'Ocean caster',
@@ -317,6 +392,7 @@ export function createOceanPass(device, { shaderDirectory = '/generated/' } = {}
       scene.set(matrix)
       device.queue.writeBuffer(gpu.casterUniform, 0, scene)
     }
+    prepareVessel(viewport, inputs?.caster, mirrorPipeline, frame.hdr ?? true)
     device.queue.writeBuffer(gpu.constants, 0, uniform)
     const bindings = [
       { buffer: gpu.constants },
@@ -326,12 +402,20 @@ export function createOceanPass(device, { shaderDirectory = '/generated/' } = {}
       (env || gpu.blankCube).createView({ dimension: 'cube' }),
       (shadow || gpu.white).createView(),
       gpu.compare,
+      (mirror?.color || gpu.empty).createView(),
+      (mirror?.depth || gpu.white).createView(),
+      (profile?.texture || gpu.empty).createView(),
     ]
     const bind = device.createBindGroup({
       layout: gpu.layout,
-      entries: bindings.map((resource, binding) => ({ binding, resource })),
+      // 7 and 8 belong to the wave-query kernel.
+      entries: bindings.map((resource, index) => ({
+        binding: index < 7 ? index : index + 2,
+        resource,
+      })),
     })
     pendingFrame = {
+      reflected: mirrorPipeline && { pipeline: mirrorPipeline, caster: inputs.caster },
       water,
       bind,
       viewport,
@@ -350,6 +434,7 @@ export function createOceanPass(device, { shaderDirectory = '/generated/' } = {}
     if (!surface.settings.enabled) return
     if (!pendingFrame) throw Error('Call await ocean.prepare(frame) before encoding')
     const {
+      reflected,
       water,
       bind,
       viewport,
@@ -377,6 +462,29 @@ export function createOceanPass(device, { shaderDirectory = '/generated/' } = {}
       })
       pass.setPipeline(casterPipeline)
       caster.draw(pass, gpu.casterUniform)
+      pass.end()
+    }
+    if (reflected) {
+      const pass = encoder.beginRenderPass({
+        label: 'Ocean planar reflection',
+        timestampWrites: timestamp('ocean reflection'),
+        colorAttachments: [
+          {
+            view: mirror.color.createView(),
+            loadOp: 'clear',
+            clearValue: [0, 0, 0, 0],
+            storeOp: 'store',
+          },
+        ],
+        depthStencilAttachment: {
+          view: mirror.depth.createView(),
+          depthLoadOp: 'clear',
+          depthClearValue: 1,
+          depthStoreOp: 'store',
+        },
+      })
+      pass.setPipeline(reflected.pipeline)
+      reflected.caster.draw(pass, gpu.mirrorUniform)
       pass.end()
     }
     if (copy)
@@ -496,6 +604,14 @@ export function createOceanPass(device, { shaderDirectory = '/generated/' } = {}
       check()
       surface.setOcean(value)
       if (!surface.settings.enabled) release()
+    },
+    setOceanVessel(value) {
+      check()
+      surface.setOceanVessel(value)
+    },
+    setOceanDisturbances(values) {
+      check()
+      surface.setOceanDisturbances(values)
     },
     setOceanTime(value) {
       check()

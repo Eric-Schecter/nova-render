@@ -2,6 +2,27 @@
 
 The [Ocean demo](../examples/ocean) runs entirely from static files. See the [integration guide](../api/ocean) for deployment and backend limits.
 
+## Vessel interactions · Web SDK 0.11.2
+
+Apple M4, headless Chrome 159.0.8154.113, High at 1920 × 1080. The [Mariner example](../examples/ocean) uses a 21 m × 5.7 m hull, a 256 × 128 breadth chart and a 640 × 360 planar mirror. The trial held the Sailing trial light, waves, seed 2026, three-quarter camera and 4.5 m/s trajectory constant. Water shadows, sky reflections and original foam stayed on. AA, post-processing and self-shadowing stayed off. The interaction run added bow spray, a 28 m wake, six simulated blade contacts and the mirror.
+
+| Backend | Interactions | Frame completion P50 / P95 (ms) | GPU query P50 / P95 (ms) |
+| --- | --- | ---: | ---: |
+| WebGPU | Off | 8.0 / 11.4 | 2.95 / 5.18 |
+| WebGPU | On | 8.3 / 11.5 | 3.74 / 5.77 |
+| WebGL 2 | Off | 8.4 / 11.5 | 11.99 / 17.37 |
+| WebGL 2 | On | 9.9 / 14.0 | 14.03 / 19.59 |
+
+Each measurement used 12 warm-up frames followed by four alternating rounds of 30 frames per configuration. Frame completion includes sampling, pose update, submission and waiting for completion. GPU queries used a **separate run** with WebGPU timestamps or WebGL 2 elapsed queries through the final blit. Timer queries affect scheduling, particularly on ANGLE. Compare on/off within each column. Neither column measures display presentation or sustained FPS.
+
+Across 17 captures, forced WebGL 2 and automatic fallback with WebGPU hidden had no pixel differing by more than three RGB levels. At the stern the WebGPU versus WebGL 2 mean absolute RGB difference was 0.053 on a 0–255 scale. The overlap of changed pixels between backends was 99.62% for bow foam, 99.84% for the wake, 99.83% for changing speed to 1.2 m/s, 99.80% for blade contacts and 99.95% for the mirror. At zero speed disabling bow and wake made no visible difference. WebGL 2 context restoration, resizing and resource release across all four qualities passed. The standalone WebGPU pass also ran with 1× and 4× MSAA.
+
+```sh
+node scripts/webgpu/check-webgl2-ocean.mjs --vessel --1080p
+node scripts/webgpu/check-webgl2-ocean.mjs --vessel --1080p --gpu-timing --timing-only
+node scripts/webgpu/check-ocean-pass.mjs
+```
+
 ## WebGPU and WebGL 2 · Web SDK 0.11.1
 
 Apple M4, headless Chrome 159.0.8154.113, 1920 × 1080, High. Both runs used the same Mariner GLB, five buoyancy probes, Sailing trial light and waves, seed 2026 and three-quarter camera. The ship and camera moved at 2 m/s starting at 2.5 s. Water shadows, foam and environment reflections were on. AA, post-processing and hull self-shadows were off.
