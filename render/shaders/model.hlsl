@@ -36,6 +36,15 @@ struct Vertex
     float4x4 instanceNormal;
 #endif
 };
+#if defined(NOVA_WEBGL2_LIGHTS)
+// GL ES 3.0 has no storage buffers. Keep the same 12 float4 light stride as
+// lightRecords(), in a separate 3 KiB UBO shared by the main and mirrored views.
+[[vk::binding(36, 0)]] cbuffer ForwardLights : register(b1)
+{
+    float4 forwardInfo;
+    float4 forwardLights[16 * 12];
+};
+#endif
 [[vk::binding(1, 0)]] StructuredBuffer<Vertex> vertices : register(t0);
 [[vk::binding(2, 0)]] Texture2D<float4>        baseTexture : register(t1);
 [[vk::binding(3, 0)]] Texture2D<float4>        normalTexture : register(t2);
@@ -180,7 +189,7 @@ float3 diagnosticLinear(float3 color);
 bool hasRasterGlobals()
 {
 #if defined(NOVA_WEBGL2)
-    // The GL forward pass binds only material rows, no scene lights or BVH.
+    // GL has no scene header or shadow BVH. Forward lights use their own UBO.
     return false;
 #else
     return irradiance[3].w > .5;
@@ -1381,6 +1390,14 @@ float3 toonRadiance(SurfaceData s, float3 v, InstanceData settings, float3 specu
 float3 surfaceRadiance(SurfaceData s, float3 raySpecular, float reflectionMix, float3 viewDirection,
                        bool tracedClearcoat = false, bool secondaryLighting = false, float probeSkyCoverage = 0)
 {
+#if defined(NOVA_WEBGL2_CORE_PBR)
+    // The draw's entire material table was checked before selecting this variant.
+    // Keep the base IOR and specular factors even when thin film is absent.
+    s.clearcoat = 0;
+    s.sheen = 0;
+    s.film.xyz = 0;
+    s.anisotropy = 0;
+#endif
     float3 base = s.base;
     if (emissiveFactor.w < .5)
         return base;
@@ -1389,6 +1406,9 @@ float3 surfaceRadiance(SurfaceData s, float3 raySpecular, float reflectionMix, f
         s.roughness = max(.06, s.roughness);
     float  metallic = s.metallic, roughness = s.roughness, ao = s.ao;
     float  coatTransmission = clearcoatTransmission(s, v);
+#if defined(NOVA_WEBGL2_LIGHTS)
+    const bool collection = true;
+#else
     bool   collection = false;
     uint   header     = 0;
     if (hasRasterGlobals())
@@ -1396,14 +1416,27 @@ float3 surfaceRadiance(SurfaceData s, float3 raySpecular, float reflectionMix, f
         header     = uint(irradiance[3].w) - 1;
         collection = loadInstance(header).uv.w > .5;
     }
+#endif
     float3 color = 0, directSpecular = 0;
     float3 coatEnvironment = clearcoatEnvironment(s, v);
     float3 baseEnvironment, diffuseAmbient;
     if (collection)
     {
+#if defined(NOVA_WEBGL2_LIGHTS)
+        uint count = min(16u, uint(forwardInfo.x));
+#else
         uint count = uint(loadInstance(header).uv.y), offset = uint(loadInstance(header).uv.z);
+#endif
         [loop] for (uint i = 0; i < count; ++i)
         {
+#if defined(NOVA_WEBGL2_LIGHTS)
+            InstanceData source = (InstanceData)0;
+            source.baseColor = forwardLights[12 * i + 8];
+            source.material = forwardLights[12 * i + 9];
+            source.emissive = forwardLights[12 * i + 10];
+            source.uv.xy = forwardLights[12 * i + 11].xy;
+            uint type = min(2u, uint(source.emissive.w));
+#else
             InstanceData source      = loadInstance(offset + i);
 #if defined(NOVA_DIRECTIONAL_ONLY)
             const uint type = 0;
@@ -1421,12 +1454,17 @@ float3 surfaceRadiance(SurfaceData s, float3 raySpecular, float reflectionMix, f
                 directSpecular += reflected;
                 continue;
             }
+#endif
             float3       l           = source.emissive.xyz;
             float        attenuation = 1;
             if (type != 0)
             {
                 float3 delta           = source.material.xyz - s.position;
                 float  distanceSquared = dot(delta, delta);
+#if defined(NOVA_WEBGL2_LIGHTS)
+                if (source.material.w > 0 && distanceSquared >= source.material.w * source.material.w)
+                    continue;
+#endif
                 float  distance        = sqrt(distanceSquared);
                 l                      = distance > .000001 ? delta / distance : float3(0, 1, 0);
                 attenuation            = 1 / max(distanceSquared, .01);
@@ -1439,13 +1477,16 @@ float3 surfaceRadiance(SurfaceData s, float3 raySpecular, float reflectionMix, f
                                                                        : step(source.uv.y, cone);
                 }
             }
-            // A secondary hit facing away from the light receives no direct
-            // radiance. Avoid launching its shadow rays. The clearcoat lobe
-            // can still face the light because it has a separate normal.
+            // The clearcoat lobe can still face the light via its separate normal.
+#if defined(NOVA_WEBGL2_LIGHTS)
+            if (attenuation <= 0 || (dot(n, l) <= 0 && (s.clearcoat.x <= 0 || dot(s.coatNormal, l) <= 0)))
+                continue;
+#else
             if (attenuation <= 0 ||
                 (secondaryLighting && dot(n, l) <= 0 &&
                  (s.clearcoat.x <= 0 || dot(s.coatNormal, l) <= 0)))
                 continue;
+#endif
             float visibility = 1;
             if (s.useVisibility)
                 visibility = hybridVisibility(s, i);

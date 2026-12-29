@@ -5,6 +5,7 @@
 // --vessel adds an interactions-off baseline and the Mariner trial with a
 // measured hull chart, wake and synthetic oar contacts. When repeating the
 // timed trial, --vessel --timing-only skips screenshots and lifecycle checks.
+// --linear exercises app-owned WebGL lighting and compositing after the trial.
 import assert from 'node:assert/strict'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
@@ -470,6 +471,7 @@ try {
       const canvas = document.getElementById('webgl2')
       const gl = canvas.getContext('webgl2')
       const live = new Set()
+      window.liveObjects = live
       r.setOcean({ enabled: false })
       for (const type of [
         'Texture',
@@ -506,6 +508,109 @@ try {
       return counts
     })
     assert(report.lifecycle.every(({ on, off }) => on > 0 && off === 0))
+    if (process.argv.includes('--linear')) {
+      report.linear = await page.evaluate(async () => {
+        const { SceneData } = await import('/src/SceneData.js')
+        const { createWebGL2ModelPass } = await import('/src/WebGL2Model.js')
+        const { createWebGL2OceanPass } = await import('/src/WebGL2Ocean.js')
+        const { OceanSurface } = await import('/src/OceanSurface.js')
+        const { floatingHull, marinerVessel, oceanCamera } = await import('/ocean.js')
+        const { light, ocean, ship } = window.scene
+        const camera = oceanCamera('near')
+        const canvas = document.getElementById('webgl2')
+        const gl = canvas.getContext('webgl2')
+        const load = async (name) => (await fetch('/assets/' + name + '-webgl2.json')).json()
+        const surface = new OceanSurface()
+        surface.setOcean(ocean)
+        surface.setOceanTime(2)
+        const world = floatingHull(surface, 0, 0)
+        surface.setOceanVessel(marinerVessel(world))
+        const data = await new SceneData().build(
+          [ship],
+          [{ id: 'ship', assetId: 'ship', world, castShadow: false }],
+        )
+        const model = createWebGL2ModelPass(gl, await load('model'))
+        const pass = createWebGL2OceanPass(gl, await load('ocean'))
+        const fbo = gl.createFramebuffer()
+        const sun = { ...light, id: 'sun', intensity: 0.4 }
+        const lamp = {
+          id: 'deck',
+          type: 'point',
+          position: [4, 6, 3],
+          color: [1, 0.3, 0.06],
+          intensity: 90,
+        }
+        const samples = []
+        try {
+          model.setEnvironment(null)
+          model.setModel(data.model)
+          const active = [sun, lamp]
+          for (const lights of [[sun], active, null, active, active]) {
+            // Without a material manifest the renderer must use the full shader.
+            if (samples.length === 3) model.setModel({ ...data.model, materials: undefined })
+            const width = canvas.width,
+              height = canvas.height
+            function composite({ color, depth, opaque, shadow, hdr }) {
+              if (!shadow || !depth || !opaque || depth === opaque)
+                throw Error('Missing depth targets')
+              gl.bindFramebuffer(gl.FRAMEBUFFER, fbo)
+              gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, color, 0)
+              const pixels = new (hdr ? Float32Array : Uint8Array)(width * height * 4)
+              gl.readPixels(0, 0, width, height, gl.RGBA, hdr ? gl.FLOAT : gl.UNSIGNED_BYTE, pixels)
+              gl.bindFramebuffer(gl.FRAMEBUFFER, null)
+              let red = 0,
+                peak = 0
+              for (let i = 0; i < pixels.length; i += 4) {
+                red += pixels[i]
+                peak = Math.max(peak, pixels[i])
+              }
+              samples.push({ hdr, red, peak })
+            }
+            model.setLights(lights)
+            const draw = (level) =>
+              model.draw(
+                data.model,
+                camera,
+                width / height,
+                'pbr',
+                sun,
+                null,
+                undefined,
+                world,
+                level,
+                !!lights,
+              )
+            pass.draw(
+              surface,
+              {
+                width,
+                height,
+                camera,
+                light,
+                clear: [0, 0, 0, 1],
+                viewport: { x: 0, y: 0, width, height },
+                composite: lights ? composite : null,
+              },
+              () => draw(),
+              (matrix) => model.drawCaster(data.model, matrix, world),
+              draw,
+            )
+            if (gl.getError() !== gl.NO_ERROR) throw Error('WebGL 2 composite error')
+          }
+        } finally {
+          gl.deleteFramebuffer(fbo)
+          model.dispose()
+          pass.dispose()
+        }
+        if (window.liveObjects.size) throw Error('Leaked WebGL 2 targets or light buffers')
+        return samples
+      })
+      const [dark, lit, restored, full] = report.linear
+      assert(lit.red > dark.red && (!lit.hdr || lit.peak > 1))
+      assert.deepEqual(lit, restored)
+      assert(Math.abs(full.red / lit.red - 1) < 0.0001 && Math.abs(full.peak - lit.peak) < 0.005)
+      console.log('Linear WebGL 2 composite', { dark, lit })
+    }
   }
   await page.evaluate(async (sheet) => {
     for (const r of Object.values(window.renderers)) r.dispose()

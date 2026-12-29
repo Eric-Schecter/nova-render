@@ -50,6 +50,7 @@ float3 oceanOutput(float3 radiance)
     float3 c = max(0, radiance) * clipInfo.w;
     c = horizon.w > .5 ? c : 1 - exp(-c);
 #ifdef NOVA_WEBGL2
+    if (horizon.w > .5) return c; // Linear target with application-owned display transform.
     // Direct display output. WebGPU applies this transfer in the final AA pass.
     return float3(
       c.x <= .0031308 ? c.x * 12.92 : 1.055 * pow(c.x, 1 / 2.4) - .055,

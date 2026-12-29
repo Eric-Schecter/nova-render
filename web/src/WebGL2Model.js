@@ -4,6 +4,7 @@ import { mirrorOceanScene } from './OceanVessel.js'
 import { instanceNormal } from './SceneData.js'
 import { materialMipmaps } from './TextureFiltering.js'
 import { fallbackEnvironment } from './EnvironmentData.js'
+import { copySceneLights, lightRecords, maxSceneLights } from './Lighting.js'
 import { link, resources } from './WebGL2Program.js'
 
 // Same order as MaterialData.materialTextureKeys. SPIRV-Cross emits a second
@@ -175,9 +176,44 @@ function uploadEnvironment(gl, environment) {
   })
 }
 
+// A separate program keeps the one-light and caster paths free of this UBO.
+// The same light list can be bound again after an intervening shadow pass.
+function forwardLighting(gl, shaders, core) {
+  const frag = core ? shaders.coreLightsFrag : shaders.lightsFrag
+  if (!frag) throw Error('WebGL 2 forward light shader missing')
+  return resources(gl, (own) => {
+    const program = own('Program', bindProgram(gl, { vert: shaders.vert, frag }))
+    const index = gl.getUniformBlockIndex(program, 'type_ForwardLights')
+    const bytes = 16 + 192 * maxSceneLights
+    if (
+      index === gl.INVALID_INDEX ||
+      gl.getActiveUniformBlockParameter(program, index, gl.UNIFORM_BLOCK_DATA_SIZE) !== bytes
+    )
+      throw Error('Unexpected WebGL 2 forward light layout')
+    gl.uniformBlockBinding(program, index, 1)
+    const buffer = own('Buffer')
+    gl.bindBuffer(gl.UNIFORM_BUFFER, buffer)
+    gl.bufferData(gl.UNIFORM_BUFFER, bytes, gl.DYNAMIC_DRAW)
+    gl.bindBuffer(gl.UNIFORM_BUFFER, null)
+    return { program, buffer }
+  })
+}
+
 export function createWebGL2ModelPass(gl, shaders) {
   const program = bindProgram(gl, shaders)
   let sky, caster, model, cubes
+  const programs = new Map()
+  let lightRows, forward
+  let useLights = false
+  function uploadLights() {
+    const core = !!(model?.core && shaders.coreLightsFrag)
+    if (!programs.has(core)) programs.set(core, forwardLighting(gl, shaders, core))
+    forward = programs.get(core)
+    gl.bindBuffer(gl.UNIFORM_BUFFER, forward.buffer)
+    gl.bufferSubData(gl.UNIFORM_BUFFER, 0, new Float32Array([lightRows.length / 48]))
+    if (lightRows.length) gl.bufferSubData(gl.UNIFORM_BUFFER, 16, lightRows)
+    gl.bindBuffer(gl.UNIFORM_BUFFER, null)
+  }
   const values = new Float32Array(sceneFloats)
   const uniform = gl.createBuffer()
   if (!uniform) {
@@ -213,10 +249,32 @@ export function createWebGL2ModelPass(gl, shaders) {
     gl.activeTexture(gl.TEXTURE0)
   }
   return {
+    setLights(lights) {
+      if (lights == null) {
+        useLights = false
+        return
+      }
+      const scene = copySceneLights(lights)
+      if (scene.some((l) => l.enabled && (l.type === 'rectangle' || l.castShadow)))
+        throw Error('WebGL 2 forward lights support unshadowed directional, point and spot lights')
+      lightRows = lightRecords(scene)
+      uploadLights()
+      useLights = true
+    },
     setModel(data) {
       const next = uploadModel(gl, data)
+      next.core =
+        data.materials?.length &&
+        data.materials.every(
+          (m) =>
+            m.clearcoatFactor === 0 &&
+            m.iridescenceFactor === 0 &&
+            m.anisotropyStrength === 0 &&
+            m.sheenColorFactor?.every((c) => c === 0),
+        )
       model?.dispose()
       model = next
+      if (useLights) uploadLights()
     },
     setEnvironment(environment) {
       if (environment) sky ??= bindProgram(gl, shaders.sky)
@@ -236,8 +294,20 @@ export function createWebGL2ModelPass(gl, shaders) {
       bindScene(world)
       drawMesh(caster)
     },
-    draw(data, camera, aspect, lighting, light, environment, settings, world, mirrorLevel) {
+    draw(
+      data,
+      camera,
+      aspect,
+      lighting,
+      light,
+      environment,
+      settings,
+      world,
+      mirrorLevel,
+      hdr = false,
+    ) {
       const scene = sceneUniforms(data, camera, aspect, lighting, light, environment, settings)
+      scene[63] = +hdr
       values.set(mirrorLevel === undefined ? scene : mirrorOceanScene(scene, mirrorLevel))
       bindScene(world)
       gl.activeTexture(gl.TEXTURE0 + cubeUnit)
@@ -250,8 +320,10 @@ export function createWebGL2ModelPass(gl, shaders) {
         gl.drawArrays(gl.TRIANGLES, 0, 3)
       }
       gl.bindTexture(gl.TEXTURE_CUBE_MAP, cubes.lighting)
-      if (model) drawMesh(program)
-      else {
+      if (model) {
+        if (useLights) gl.bindBufferBase(gl.UNIFORM_BUFFER, 1, forward.buffer)
+        drawMesh(useLights ? forward.program : program)
+      } else {
         gl.useProgram(null)
         gl.activeTexture(gl.TEXTURE0)
       }
@@ -259,6 +331,8 @@ export function createWebGL2ModelPass(gl, shaders) {
     dispose() {
       model?.dispose()
       cubes?.dispose()
+      for (const entry of programs.values()) entry.dispose()
+      programs.clear()
       gl.deleteBuffer(uniform)
       gl.deleteProgram(program)
       if (sky) gl.deleteProgram(sky)

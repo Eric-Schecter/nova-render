@@ -235,6 +235,36 @@ function drawSea({ model, data, camera, light, world, time, speed, distance, con
 
 The fifth callback renders the model from the mirrored camera. Omit it to skip the mirror. The result is a borrowed opaque depth texture, valid until the next draw, resize, context loss or disposal. The colour output is already display encoded. Remove any duplicate application-side wake or reflection composite. Call `water.dispose()` on teardown.
 
+### Linear WebGL 2 composition
+
+This optional path needs the updated source modules and their matching generated shaders. The 0.11.2 release alone supports direct display output only. Regenerate both WebGL shader bundles with `node scripts/webgpu/generate-webgl2-model.mjs` and `node scripts/webgpu/generate-ocean.mjs`.
+
+For a separate night display pass, use the same world-space lights for the main model and its reflection. The low-level model pass supports up to 16 unshadowed directional, point or spot lights. The ocean still uses its own directional light for the sky, waves and shadow map.
+
+```js
+model.setLights([
+  { ...light, id: 'moon', castShadow: false },
+  { id: 'lamp', type: 'point', position: [4, 6, 3], color: [1, 0.35, 0.07],
+    intensity: 24, range: 8 },
+])
+const drawLinear = level =>
+  model.draw(data, camera, width / height, 'pbr', light, null, undefined, world, level, true)
+water.draw(
+  surface,
+  { ...frame, composite: ({ color, depth, opaque, shadow, matrix, hdr }) => {
+    // Host-provided full-screen pass. Combine lighting before tone mapping.
+    presentNight({ color, depth, opaque, shadow, matrix, hdr })
+  } },
+  () => drawLinear(),
+  matrix => model.drawCaster(data, matrix, world),
+  drawLinear,
+)
+```
+
+The final `true` requests linear model output. With `composite` set, the ocean skips the canvas blit and calls the host with the default framebuffer bound. Sample `color` in linear space. Both scene and mirror use RGBA16F when available. With `hdr: false` the fallback uses automatically decoded sRGB8 and clips values above one. Compare `depth < opaque` to identify visible water. The optional comparison texture `shadow` uses the world-to-light matrix `matrix` with depth in [0, 1]. All textures belong to the ocean pass and must be consumed before its next draw.
+
+Call `model.setLights(null)` to restore single-light drawing. Omit the final model argument and the ocean composite callback together to return to direct display.
+
 ## Standalone pass
 
 `createOceanPass(device, options)` keeps your existing device, targets and frame submission. Pass **GPUTexture** objects. Finish the opaque render pass with both attachments stored. The water reads the opaque depth, draws the sky where depth is clear, then writes displaced water into the same colour and depth targets. Encode this before transparent composition, tone mapping and presentation.

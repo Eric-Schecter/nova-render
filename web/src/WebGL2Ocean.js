@@ -28,9 +28,11 @@ function checkTarget(gl) {
     throw Error('Incomplete WebGL 2 ocean framebuffer')
 }
 
-function sceneTargets(gl, width, height) {
+function sceneTargets(gl, width, height, linearFormat) {
   return resources(gl, (own) => {
     const snapshot = depthTarget(gl, own, width, height)
+    if (linearFormat)
+      return { ...colorDepth(gl, own, width, height, linearFormat), snapshot, linearFormat }
     const fbo = own('Framebuffer')
     gl.bindFramebuffer(gl.FRAMEBUFFER, fbo)
     for (const [point, format] of [
@@ -43,7 +45,7 @@ function sceneTargets(gl, width, height) {
       gl.framebufferRenderbuffer(gl.FRAMEBUFFER, point, gl.RENDERBUFFER, rb)
     }
     checkTarget(gl)
-    return { width, height, fbo, snapshot }
+    return { width, height, fbo, snapshot, linearFormat }
   })
 }
 
@@ -59,16 +61,14 @@ function linearTexture(gl, own, format, width, height) {
   return texture
 }
 
-function mirrorTarget(gl, width, height) {
-  return resources(gl, (own) => {
-    const { fbo, texture: depth } = depthTarget(gl, own, width, height)
-    const color = linearTexture(gl, own, gl.RGBA8, width, height)
-    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, color, 0)
-    gl.drawBuffers([gl.COLOR_ATTACHMENT0])
-    gl.readBuffer(gl.COLOR_ATTACHMENT0)
-    checkTarget(gl)
-    return { fbo, color, depth, width, height }
-  })
+function colorDepth(gl, own, width, height, format) {
+  const { fbo, texture: depth } = depthTarget(gl, own, width, height)
+  const color = linearTexture(gl, own, format, width, height)
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, color, 0)
+  gl.drawBuffers([gl.COLOR_ATTACHMENT0])
+  gl.readBuffer(gl.COLOR_ATTACHMENT0)
+  checkTarget(gl)
+  return { fbo, color, depth, width, height, format }
 }
 
 function uploadProfile(gl, { width, height, pixels }) {
@@ -163,12 +163,21 @@ export function createWebGL2OceanPass(gl, shaders) {
     const blank = linearTexture(gl, own, gl.RGBA8, 1, 1)
     return { water, sky, constants, detail, blankCube, blank }
   })
-  let scene, grid, shadow, mirror, profile
+  let scene, grid, shadow, mirror, profile, compositeFormat
   function draw(surface, frame, drawOpaque, drawCaster, drawReflection) {
-    const { width, height, viewport: v, clear, cube, mipCount } = frame
+    const { width, height, viewport: v, clear, cube, mipCount, composite } = frame
+    // Callers with their own display transform receive a sampleable linear
+    // scene and both depths. sRGB8 preserves dark tones on non-float devices
+    // (automatic encode on write and decode on sample, highlights clip at 1).
+    if (composite && !compositeFormat)
+      compositeFormat =
+        gl.getExtension('EXT_color_buffer_float') || gl.getExtension('EXT_color_buffer_half_float')
+          ? gl.RGBA16F
+          : gl.SRGB8_ALPHA8
+    const linearFormat = composite ? compositeFormat : null
     const { quality } = surface.settings
     const { uniform, matrix, extent, size, caster } = surface.frame(
-      frame,
+      { ...frame, hdr: !!composite },
       v,
       mipCount,
       !!drawCaster,
@@ -179,10 +188,10 @@ export function createWebGL2OceanPass(gl, shaders) {
       grid = null
       grid = rings(gl, quality, extent)
     }
-    if (scene?.width !== width || scene.height !== height) {
+    if (scene?.width !== width || scene.height !== height || scene.linearFormat !== linearFormat) {
       scene?.dispose()
       scene = null
-      scene = sceneTargets(gl, width, height)
+      scene = sceneTargets(gl, width, height, linearFormat)
     }
     const resolution = caster ? size : 1
     if (shadow?.resolution !== resolution) {
@@ -207,11 +216,15 @@ export function createWebGL2OceanPass(gl, shaders) {
     const reflect = surface.vessel?.reflection && surface.settings.reflections && drawReflection
     const w = Math.ceil(v.width / 3),
       h = Math.ceil(v.height / 3)
-    if (mirror && (!reflect || mirror.width !== w || mirror.height !== h)) {
+    const format = linearFormat || gl.RGBA8
+    if (
+      mirror &&
+      (!reflect || mirror.width !== w || mirror.height !== h || mirror.format !== format)
+    ) {
       mirror.dispose()
       mirror = null
     }
-    if (reflect && !mirror) mirror = mirrorTarget(gl, w, h)
+    if (reflect && !mirror) mirror = resources(gl, (own) => colorDepth(gl, own, w, h, format))
     const blit = (dest, mask) => {
       gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, dest)
       gl.blitFramebuffer(0, 0, width, height, 0, 0, width, height, mask, gl.NEAREST)
@@ -266,10 +279,7 @@ export function createWebGL2OceanPass(gl, shaders) {
       gl.useProgram(gpu.water)
       gl.bindVertexArray(grid.vao)
       gl.drawElements(gl.TRIANGLES, grid.count, gl.UNSIGNED_INT, 0)
-      blit(null, gl.COLOR_BUFFER_BIT)
-      // Borrowed opaque depth for app-owned compositing. Valid until the
-      // next draw or disposal. The ocean pass retains ownership.
-      return scene.snapshot.texture
+      if (!composite) blit(null, gl.COLOR_BUFFER_BIT)
     } finally {
       gl.depthMask(true)
       gl.disable(gl.DEPTH_TEST)
@@ -278,6 +288,16 @@ export function createWebGL2OceanPass(gl, shaders) {
       gl.useProgram(null)
       gl.activeTexture(gl.TEXTURE0)
     }
+    // Borrowed targets stay valid until the next draw or disposal.
+    composite?.({
+      color: scene.color,
+      depth: scene.depth,
+      opaque: scene.snapshot.texture,
+      hdr: linearFormat === gl.RGBA16F,
+      shadow: caster ? shadow.texture : null,
+      matrix,
+    })
+    return scene.snapshot.texture
   }
   return {
     draw,

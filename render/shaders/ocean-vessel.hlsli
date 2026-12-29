@@ -66,8 +66,9 @@ float3 vesselReflection(float3 water, float3 eye, float z, float3 N, float nv,
     }
     float3 color = capture.rgb / max(.001, capture.a);
 #ifdef NOVA_WEBGL2
-    // WebGL 2's model pass writes display sRGB into RGBA8.
-    color = lerp(color / 12.92, pow((max(0,color) + .055) / 1.055, 2.4), step(.04045, color));
+    // Only the direct-to-display WebGL path stores encoded, tone-mapped RGB.
+    if (horizon.w < .5)
+        color = lerp(color / 12.92, pow((max(0,color) + .055) / 1.055, 2.4), step(.04045, color));
 #endif
     // Undo the display response of the forward pass before lighting the water.
     if (horizon.w < .5) color = -log(max(.001, 1 - color));
