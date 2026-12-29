@@ -65,7 +65,8 @@ function uploadModel(gl, data) {
       throw Error('WebGL 2 model texture exceeds the device limit of ' + limit + ' pixels')
     const vao = own('VertexArray')
     gl.bindVertexArray(vao)
-    gl.bindBuffer(gl.ARRAY_BUFFER, own('Buffer'))
+    const vertexBuffer = own('Buffer')
+    gl.bindBuffer(gl.ARRAY_BUFFER, vertexBuffer)
     gl.bufferData(gl.ARRAY_BUFFER, vertices, gl.STATIC_DRAW)
     for (let i = 0; i < 5; ++i) {
       gl.enableVertexAttribArray(i)
@@ -139,7 +140,7 @@ function uploadModel(gl, data) {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST)
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST)
     textures.push(rows)
-    return { vao, count, textures }
+    return { vao, count, textures, vertexBuffer, materialTexture: rows }
   })
 }
 
@@ -242,13 +243,37 @@ export function createWebGL2ModelPass(gl, shaders) {
     gl.depthFunc(gl.LESS)
     gl.useProgram(shader)
     gl.bindVertexArray(model.vao)
-    gl.drawArrays(gl.TRIANGLES, 0, model.count)
+    if (model.ranges) {
+      for (const { firstVertex, vertexCount } of model.ranges)
+        gl.drawArrays(gl.TRIANGLES, firstVertex, vertexCount)
+    } else gl.drawArrays(gl.TRIANGLES, 0, model.count)
     gl.bindVertexArray(null)
     gl.useProgram(null)
     gl.disable(gl.DEPTH_TEST)
     gl.activeTexture(gl.TEXTURE0)
   }
   return {
+    get vertexBuffer() {
+      return model?.vertexBuffer
+    },
+    get materialTexture() {
+      return model?.materialTexture
+    },
+    setDrawRanges(ranges) {
+      if (!model) throw Error('No WebGL 2 model loaded')
+      if (ranges != null) {
+        for (const { firstVertex, vertexCount } of ranges)
+          if (
+            !Number.isInteger(firstVertex) ||
+            !Number.isInteger(vertexCount) ||
+            firstVertex < 0 ||
+            vertexCount < 0 ||
+            firstVertex + vertexCount > model.count
+          )
+            throw RangeError('Draw range outside the WebGL 2 model')
+      }
+      model.ranges = ranges
+    },
     setLights(lights) {
       if (lights == null) {
         useLights = false
@@ -330,6 +355,7 @@ export function createWebGL2ModelPass(gl, shaders) {
     },
     dispose() {
       model?.dispose()
+      model = null
       cubes?.dispose()
       for (const entry of programs.values()) entry.dispose()
       programs.clear()

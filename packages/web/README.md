@@ -3,7 +3,7 @@
 Install the release archive and copy its matching precompiled runtime assets.
 
 ```sh
-npm install https://github.com/Eric-Schecter/nova-render/releases/download/v0.11.2/nova-render-web-0.11.2.tgz
+npm install https://github.com/Eric-Schecter/nova-render/releases/download/v0.11.3/nova-render-web-0.11.3.tgz
 npx nova-web-assets --out public/nova
 ```
 
@@ -45,6 +45,10 @@ apps should pass the complete packaged shader object or use the built-in view fa
 
 No public distribution license has been assigned (`UNLICENSED`). Third-party notices
 are in `licenses/`. The generated package is private to prevent accidental publishing.
+
+## 0.11.3 · Night sailing and offline composition
+
+Use `createWebGL2ModelPass().setLights` with up to 16 unshadowed directional, point or spot lights. A WebGL 2 ocean frame can supply a `composite` callback to read linear scene colour, both depths and the sun shadow before display mapping. RGBA16F falls back to sRGB8 when float rendering is unavailable. See `Ocean.md` for the matching draw flags and offline WebGPU shader inputs. Refresh the package and assets together.
 
 ## 0.11.2 · Ocean on WebGPU and WebGL 2
 

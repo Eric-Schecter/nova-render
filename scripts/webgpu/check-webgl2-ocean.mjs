@@ -511,6 +511,7 @@ try {
     if (process.argv.includes('--linear')) {
       report.linear = await page.evaluate(async () => {
         const { SceneData } = await import('/src/SceneData.js')
+        const { modelVertexFloats } = await import('/src/ModelVertex.js')
         const { createWebGL2ModelPass } = await import('/src/WebGL2Model.js')
         const { createWebGL2OceanPass } = await import('/src/WebGL2Ocean.js')
         const { OceanSurface } = await import('/src/OceanSurface.js')
@@ -544,8 +545,20 @@ try {
         try {
           model.setEnvironment(null)
           model.setModel(data.model)
+          if (!gl.isBuffer(model.vertexBuffer) || !gl.isTexture(model.materialTexture))
+            throw Error('Missing streamed model resources')
+          const count = data.model.vertices.length / modelVertexFloats
+          let rejected = false
+          try {
+            model.setDrawRanges([{ firstVertex: 1, vertexCount: count }])
+          } catch (error) {
+            rejected = error instanceof RangeError
+          }
+          if (!rejected) throw Error('Accepted out-of-bounds vertex range')
           const active = [sun, lamp]
           for (const lights of [[sun], active, null, active, active]) {
+            if (samples.length === 1) model.setDrawRanges([{ firstVertex: 0, vertexCount: count }])
+            if (samples.length === 2) model.setDrawRanges(null)
             // Without a material manifest the renderer must use the full shader.
             if (samples.length === 3) model.setModel({ ...data.model, materials: undefined })
             const width = canvas.width,

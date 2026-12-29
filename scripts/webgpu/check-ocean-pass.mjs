@@ -43,7 +43,7 @@ try {
     return route.fulfill({ path: file })
   })
   await page.goto(host)
-  const result = await page.evaluate(async () => {
+  const result = await page.evaluate(async (bundled) => {
     const { createModelView, createOceanPass, cameraFromOrbit } = await import('/src/Nova.js')
     const { SceneData } = await import('/src/SceneData.js')
     const { defaultEnvironment } = await import('/src/EnvironmentData.js')
@@ -69,7 +69,19 @@ try {
       [{ id: 'ship', url: '/ship.glb', sourceSpace: true }],
       [{ id: 'ship', assetId: 'ship' }],
     )
-    const model = await createModelView(device, null, null, '/assets/model.json', data.model)
+    const assets = {}
+    if (bundled) {
+      for (const name of ['model-aa-no-sheen', 'ocean'])
+        assets[name] = await (await fetch('/assets/' + name + '.json')).json()
+      window.fetch = (url) => {
+        throw Error('Unexpected runtime asset request: ' + url)
+      }
+    }
+    const model = await createModelView(device, null, null, '/assets/model.json', data.model, {
+      shaderAssets: assets,
+      deferVertexUpload: bundled,
+    })
+    if (bundled) device.queue.writeBuffer(model.vertexBuffer, 0, data.model.vertices)
     model.setInstances(data.instances, data.draws, data.shadowRecords)
     const camera = {
       ...cameraFromOrbit({ yaw: 35, pitch: 5, distance: 43, target: [0, 7, 0] }),
@@ -79,7 +91,7 @@ try {
     }
     const light = { direction: [-0.46, 0.74, 0.52], color: [1, 0.91, 0.75], intensity: 4.4 }
     const environment = defaultEnvironment()
-    const ocean = createOceanPass(device, { shaderDirectory: '/assets/' })
+    const ocean = createOceanPass(device, { shaderDirectory: '/assets/', shader: assets.ocean })
     check(
       !ocean.enabled && ocean.getOceanCapabilities().sampleCounts.includes(4),
       'Initial pass state',
@@ -286,7 +298,7 @@ try {
     device.destroy()
     check(!errors.length, errors.join('\n'))
     return reports
-  })
+  }, process.argv.includes('--bundled'))
   assert.deepEqual(failures, [])
   console.log('PASS standalone ocean pass', result)
 } finally {

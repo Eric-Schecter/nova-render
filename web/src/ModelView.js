@@ -99,7 +99,9 @@ export async function createModelView(device, context, url, shaderURL, suppliedD
       return buffer
     }
     let sliceStart = performance.now()
-    const vertices = makeBuffer(data.vertices, GPUBufferUsage.STORAGE, 'Nova bind vertices'),
+    const vertices = suppliedData && loadOptions?.deferVertexUpload
+      ? allocateBuffer(data.vertices.byteLength, GPUBufferUsage.STORAGE, 'Nova streamed vertices')
+      : makeBuffer(data.vertices, GPUBufferUsage.STORAGE, 'Nova bind vertices'),
       uniform = makeBuffer(new Float32Array(96), GPUBufferUsage.UNIFORM, 'Nova scene uniforms'),
       skin = makeBuffer(
         data.skinInputs || new Uint8Array(64),
@@ -166,7 +168,7 @@ export async function createModelView(device, context, url, shaderURL, suppliedD
     const {
       layout, gBufferLayout, opaqueColorLayout, halfGBufferLayout, probeLayout,
       pipelineFor, sharedPipeline, aaShader, rasterPass, rasterKey,
-    } = createModelPipelines(device, textures.length, shaderURL, hasSheen)
+    } = createModelPipelines(device, textures.length, shaderURL, hasSheen, loadOptions?.shaderAssets)
     const sampler = device.createSampler({
       minFilter: 'linear',
       magFilter: 'linear',
@@ -513,8 +515,7 @@ export async function createModelView(device, context, url, shaderURL, suppliedD
           if (pass.program !== -1) continue
           const count = pass.ms ? 4 : 1
           if (data.vertices.length) {
-            if (count === 1) requireRaster('model1')
-            else require('model4', materialShader('model-aa'), false, count, false, true)
+            requireRaster(count === 1 ? 'model1' : 'model4')
           }
           if (needsSky) require('sky' + count, 'sky-aa', true, count, false, true)
         }
@@ -782,7 +783,7 @@ export async function createModelView(device, context, url, shaderURL, suppliedD
                 ? aaPipelines.gbuffer
                 : motion
                   ? aaPipelines.motion
-                  : count === 1 ? rasterPipeline('model1') : aaPipelines.model4,
+                  : rasterPipeline(count === 1 ? 'model1' : 'model4'),
           )
           if (sceneDraws !== null) {
             for (const draw of sceneDraws) {
@@ -964,6 +965,10 @@ export async function createModelView(device, context, url, shaderURL, suppliedD
             else if (id === value.hoveredId) outlineMarks.set(index, 1)
           })
         }
+      },
+      get vertexBuffer() {
+        if (disposed) throw Error('Model has been disposed')
+        return vertices
       },
       uploadGeometryPose(first, pose) {
         if (disposed) throw Error('Model has been disposed')

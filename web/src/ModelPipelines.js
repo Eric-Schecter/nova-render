@@ -20,11 +20,13 @@ export function afterRasterBuilds(device, callback) {
 // These layouts depend on the texture binding count, never on the bound
 // textures, mesh buffers or viewport size. The same descriptors serve both
 // explicit warm-up and the normal on-demand draw.
-export function createModelPipelines(device, textureCount, shaderURL, hasSheen) {
+export function createModelPipelines(device, textureCount, shaderURL, hasSheen, shaderAssets) {
   // A renderer owns one device and shader directory. Keep only the fixed
   // preview passes across view changes, including their in-flight fetches.
   const localSources = new Map()
   function aaShader(name, shared = false) {
+    // Bundled programs belong to this caller, never to the device URL cache.
+    if (shaderAssets && Object.hasOwn(shaderAssets, name)) return Promise.resolve(shaderAssets[name])
     const path = shaderURL.slice(0, shaderURL.lastIndexOf('/') + 1) + name + '.json'
     if (shared && !rasterSources.has(device)) rasterSources.set(device, new Map())
     const sources = shared ? rasterSources.get(device) : localSources
@@ -240,7 +242,8 @@ export function createModelPipelines(device, textureCount, shaderURL, hasSheen) 
     }
     switch (key) {
       case 'model1':
-        return sharedPipeline(slot, await variant('model-aa'), false, 1, false, true)
+      case 'model4':
+        return sharedPipeline(slot, await variant('model-aa'), false, key === 'model4' ? 4 : 1, false, true)
       case 'gbuffer':
         return sharedPipeline(key, await aaShader('model-gbuffer', true), false, 1, false, true, true)
       case 'rasterDeferred':

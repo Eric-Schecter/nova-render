@@ -38,7 +38,7 @@ function module(device, code, label) {
 }
 // Owns only water resources. No canvas, adapter request, command submission or
 // present is needed when inserted into a caller's frame.
-export function createOceanPass(device, { shaderDirectory = '/generated/' } = {}) {
+export function createOceanPass(device, { shaderDirectory = '/generated/', shader } = {}) {
   const surface = new OceanSurface()
   let disposed = false,
     gpu,
@@ -52,7 +52,7 @@ export function createOceanPass(device, { shaderDirectory = '/generated/' } = {}
   const check = () => {
     if (disposed) throw Error('Ocean pass disposed')
   }
-  const getCode = () => shaders(device, shaderDirectory)
+  const getCode = () => shader ?? shaders(device, shaderDirectory)
   function releaseMirror() {
     mirror?.color.destroy()
     mirror?.depth.destroy()

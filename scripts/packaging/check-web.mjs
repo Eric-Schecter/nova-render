@@ -58,6 +58,14 @@ if (webgl2) {
     if (file === 'ocean-webgl2.json') programs.push(shader.query)
     if (oceanGL && file === 'model-webgl2.json')
       programs.push({ vert: shader.vert, frag: shader.casterFrag })
+    if (
+      file === 'model-webgl2.json' &&
+      readFileSync(join(sdk, 'src/WebGL2Model.js'), 'utf8').includes('shaders.lightsFrag')
+    )
+      programs.push(
+        { vert: shader.vert, frag: shader.lightsFrag },
+        { vert: shader.vert, frag: shader.coreLightsFrag },
+      )
     for (const stages of programs)
       if (!stages?.vert?.includes('#version 300 es') || !stages?.frag?.includes('#version 300 es'))
         throw Error('Missing GLSL ES 3.00 stages: ' + file)

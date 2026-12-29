@@ -6,10 +6,10 @@ Use `renderer.setOcean({ enabled: true })` for an ordinary Nova scene. If your a
 
 ## Static deployment
 
-Install the full [Web SDK 0.11.2](https://github.com/Eric-Schecter/nova-render/releases/tag/v0.11.2) for GLB loading and automatic WebGL 2 fallback. Run the asset copy command again when upgrading from an earlier version.
+Install the full [Web SDK 0.11.3](https://github.com/Eric-Schecter/nova-render/releases/tag/v0.11.3) for GLB loading and automatic WebGL 2 fallback. Run the asset copy command again when upgrading from an earlier version.
 
 ```sh
-npm install https://github.com/Eric-Schecter/nova-render/releases/download/v0.11.2/nova-render-web-0.11.2.tgz
+npm install https://github.com/Eric-Schecter/nova-render/releases/download/v0.11.3/nova-render-web-0.11.3.tgz
 npx nova-web-assets --out public/nova
 ```
 
@@ -237,7 +237,7 @@ The fifth callback renders the model from the mirrored camera. Omit it to skip t
 
 ### Linear WebGL 2 composition
 
-This optional path needs the updated source modules and their matching generated shaders. The 0.11.2 release alone supports direct display output only. Regenerate both WebGL shader bundles with `node scripts/webgpu/generate-webgl2-model.mjs` and `node scripts/webgpu/generate-ocean.mjs`.
+Web SDK 0.11.3 includes the matching model and ocean shaders. Load `model-webgl2.json` and `ocean-webgl2.json` from the installed assets. The original direct display path remains the default.
 
 For a separate night display pass, use the same world-space lights for the main model and its reflection. The low-level model pass supports up to 16 unshadowed directional, point or spot lights. The ocean still uses its own directional light for the sky, waves and shadow map.
 
@@ -264,6 +264,24 @@ water.draw(
 The final `true` requests linear model output. With `composite` set, the ocean skips the canvas blit and calls the host with the default framebuffer bound. Sample `color` in linear space. Both scene and mirror use RGBA16F when available. With `hdr: false` the fallback uses automatically decoded sRGB8 and clips values above one. Compare `depth < opaque` to identify visible water. The optional comparison texture `shadow` uses the world-to-light matrix `matrix` with depth in [0, 1]. All textures belong to the ocean pass and must be consumed before its next draw.
 
 Call `model.setLights(null)` to restore single-light drawing. Omit the final model argument and the ocean composite callback together to return to direct display.
+
+### Bundled shaders and animated geometry
+
+Single-file applications can import the precompiled JSON assets through a bundler. All passes below use the same SDK package. No shader requests are needed for these specific forward and ocean passes.
+
+```js
+import { createModelView, createOceanPass } from '@nova/render-web'
+import forward from '@nova/render-web/assets/model-aa-no-sheen.json'
+import water from '@nova/render-web/assets/ocean.json'
+
+const shaderAssets = { 'model-aa-no-sheen': forward }
+const view = await createModelView(device, null, null, '/nova/model.json', geometry, { shaderAssets })
+const ocean = createOceanPass(device, { shader: water })
+```
+
+Key the raster shader map by filename without the extension. Supply `model-aa` for sheen materials. Missing entries use the ordinary shader directory. Pass the same map as the fifth argument to `createModelPipelines` to prewarm `rasterPass('model4', lights)` for 4× MSAA. Single-sample and 4× forward passes select the matching directional or local-light variant.
+
+The WebGPU view and WebGL 2 model pass expose a borrowed `vertexBuffer` for updating packed vertices before drawing. For streamed WebGPU geometry set `deferVertexUpload: true` alongside `shaderAssets` and populate all active ranges before their first use. The WebGL 2 pass also exposes its borrowed `materialTexture` for updates that preserve the material layout and active lobes. Call `setModel` again if those change. Use `setDrawRanges([{ firstVertex, vertexCount }])` to restrict model, shadow and mirror draws together. An empty array skips the mesh and `null` restores the full mesh. Do not destroy borrowed resources or retain them across model replacement or disposal.
 
 ## Standalone pass
 
