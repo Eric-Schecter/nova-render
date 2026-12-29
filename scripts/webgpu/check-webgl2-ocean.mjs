@@ -6,6 +6,7 @@
 // measured hull chart, wake and synthetic oar contacts. When repeating the
 // timed trial, --vessel --timing-only skips screenshots and lifecycle checks.
 // --linear exercises app-owned WebGL lighting and compositing after the trial.
+// Add --require-msaa to check that the device actually renders at 4×.
 import assert from 'node:assert/strict'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
@@ -543,6 +544,7 @@ try {
         }
         const samples = []
         const colorMask = gl.colorMask
+        const querySamples = gl.getInternalformatParameter
         let prefills = 0
         gl.colorMask = function (...mask) {
           if (mask.every((channel) => !channel)) prefills++
@@ -583,7 +585,7 @@ try {
           if (!rejected) throw Error('Accepted out-of-bounds vertex range')
           const active = [sun, lamp]
           const deck = [sun, ...Array.from({ length: 7 }, (_, i) => ({ ...lamp, id: 'lamp' + i }))]
-          for (const [lights, depthPrepass, expected = 0] of [
+          for (const [lights, depthPrepass, expected = 0, request, scale = 1, unsupported] of [
             [[sun]],
             [active, true, 2],
             [null],
@@ -591,15 +593,42 @@ try {
             [active],
             [deck],
             [deck, true, 2],
+            [deck, false, 0, 4],
+            [deck, false, 0, 4],
+            [deck, false, 0, 4, 0.5],
+            [deck],
+            [deck, false, 0, 4, 1, true],
           ]) {
             prefills = 0
             if (samples.length === 1) model.setDrawRanges([{ firstVertex: 0, vertexCount: count }])
             if (samples.length === 2) model.setDrawRanges(null)
             // Without a material manifest the renderer must use the full shader.
             if (samples.length === 3) model.setModel({ ...data.model, materials: undefined })
-            const width = canvas.width,
-              height = canvas.height
-            function composite({ color, depth, opaque, shadow, hdr }) {
+            const width = Math.floor(canvas.width * scale),
+              height = Math.floor(canvas.height * scale)
+            let actual
+            if (unsupported) {
+              gl.getInternalformatParameter = function (target, format, pname) {
+                if (format === gl.DEPTH_COMPONENT32F) return new Int32Array([1])
+                return querySamples.call(this, target, format, pname)
+              }
+            }
+            function composite({ color, depth, opaque, shadow, hdr, sampleCount }) {
+              if (sampleCount !== actual || (sampleCount !== 1 && sampleCount !== 4))
+                throw Error('Incorrect WebGL 2 sample count')
+              if ((!request || unsupported) && sampleCount !== 1)
+                throw Error('Expected single-sample WebGL 2 fallback')
+              if (
+                gl.getParameter(gl.READ_FRAMEBUFFER_BINDING) ||
+                gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING) ||
+                gl.getParameter(gl.RENDERBUFFER_BINDING)
+              )
+                throw Error('Leaked WebGL 2 framebuffer bindings')
+              const buffers = [...window.liveObjects].filter(
+                (item) => item instanceof WebGLRenderbuffer,
+              )
+              if (buffers.length !== (sampleCount === 4 ? 2 : 0))
+                throw Error('Unexpected live multisample renderbuffers')
               if (!shadow || !depth || !opaque || depth === opaque)
                 throw Error('Missing depth targets')
               gl.bindFramebuffer(gl.FRAMEBUFFER, fbo)
@@ -613,7 +642,7 @@ try {
                 red += pixels[i]
                 peak = Math.max(peak, pixels[i])
               }
-              samples.push({ hdr, red, peak })
+              samples.push({ hdr, red, peak, sampleCount })
             }
             model.setLights(lights, { depthPrepass })
             const draw = (level) =>
@@ -638,9 +667,13 @@ try {
                 light,
                 clear: [0, 0, 0, 1],
                 viewport: { x: 0, y: 0, width, height },
+                sampleCount: request,
                 composite: lights ? composite : null,
               },
-              () => draw(),
+              () => {
+                actual = gl.getParameter(gl.SAMPLES) || 1
+                draw()
+              },
               (matrix) => model.drawCaster(data.model, matrix, world),
               draw,
             )
@@ -656,6 +689,7 @@ try {
           }
         } finally {
           gl.colorMask = colorMask
+          gl.getInternalformatParameter = querySamples
           gl.deleteFramebuffer(fbo)
           model.dispose()
           pass.dispose()
@@ -668,7 +702,14 @@ try {
       assert.deepEqual(lit, restored)
       assert(Math.abs(full.red / lit.red - 1) < 0.0001 && Math.abs(full.peak - lit.peak) < 0.005)
       assert.deepEqual(direct, prepass)
-      console.log('Linear WebGL 2 composite', { dark, lit })
+      const [msaa, repeated, resized, disabled, fallback] = report.linear.slice(6)
+      if (process.argv.includes('--require-msaa')) assert.equal(msaa.sampleCount, 4)
+      assert.deepEqual(msaa, repeated)
+      assert(msaa.red > 0 && Math.abs(msaa.red / direct.red - 1) < 0.1)
+      assert(resized.red > 0 && resized.sampleCount === msaa.sampleCount)
+      assert.deepEqual(disabled, direct)
+      assert.deepEqual(fallback, direct)
+      console.log('Linear WebGL 2 composite', { dark, lit, msaa, resized })
     }
   }
   await page.evaluate(async (sheet) => {

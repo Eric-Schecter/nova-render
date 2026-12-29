@@ -49,6 +49,43 @@ function sceneTargets(gl, width, height, linearFormat) {
   })
 }
 
+// Only the main scene needs multisampling. Match both resolve formats exactly
+// and keep the shadow, mirror and sampled depths single-sampled.
+function multisampleTarget(gl, width, height, format) {
+  if (Math.max(width, height) > gl.getParameter(gl.MAX_RENDERBUFFER_SIZE)) return null
+  const attachments = [
+    [gl.COLOR_ATTACHMENT0, format],
+    [gl.DEPTH_ATTACHMENT, gl.DEPTH_COMPONENT32F],
+  ]
+  for (const [, type] of attachments) {
+    const counts = gl.getInternalformatParameter(gl.RENDERBUFFER, type, gl.SAMPLES)
+    if (!counts?.includes(4)) return null
+  }
+  let target
+  try {
+    target = resources(gl, (own) => {
+      const fbo = own('Framebuffer')
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fbo)
+      for (const [point, type] of attachments) {
+        const rb = own('Renderbuffer')
+        gl.bindRenderbuffer(gl.RENDERBUFFER, rb)
+        gl.renderbufferStorageMultisample(gl.RENDERBUFFER, 4, type, width, height)
+        gl.framebufferRenderbuffer(gl.FRAMEBUFFER, point, gl.RENDERBUFFER, rb)
+      }
+      const complete = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE
+      return { fbo, complete }
+    })
+  } catch (error) {
+    // A supported format pair can still exceed the device's allocation budget.
+    // resources() releases partially allocated attachments before throwing.
+    if (gl.isContextLost()) throw error
+    return null
+  }
+  if (target.complete) return target
+  target.dispose()
+  return null
+}
+
 function linearTexture(gl, own, format, width, height) {
   const texture = own('Texture')
   const target = gl.TEXTURE_2D
@@ -163,7 +200,7 @@ export function createWebGL2OceanPass(gl, shaders) {
     const blank = linearTexture(gl, own, gl.RGBA8, 1, 1)
     return { water, sky, constants, detail, blankCube, blank }
   })
-  let scene, grid, shadow, mirror, profile, compositeFormat
+  let scene, msaa, grid, shadow, mirror, profile, compositeFormat
   function draw(surface, frame, drawOpaque, drawCaster, drawReflection) {
     const { width, height, viewport: v, clear, cube, mipCount, composite } = frame
     // Callers with their own display transform receive a sampleable linear
@@ -189,10 +226,20 @@ export function createWebGL2OceanPass(gl, shaders) {
       grid = rings(gl, quality, extent)
     }
     if (scene?.width !== width || scene.height !== height || scene.linearFormat !== linearFormat) {
+      msaa?.dispose()
+      msaa = undefined
       scene?.dispose()
       scene = null
       scene = sceneTargets(gl, width, height, linearFormat)
     }
+    if (linearFormat && frame.sampleCount === 4) {
+      // null records an unsupported target until the format or dimensions change.
+      if (msaa === undefined) msaa = multisampleTarget(gl, width, height, linearFormat)
+    } else if (msaa) {
+      msaa.dispose()
+      msaa = undefined
+    }
+    const renderTarget = msaa?.fbo ?? scene.fbo
     const resolution = caster ? size : 1
     if (shadow?.resolution !== resolution) {
       shadow?.dispose()
@@ -243,7 +290,7 @@ export function createWebGL2OceanPass(gl, shaders) {
         gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
         drawReflection(surface.settings.seaLevel)
       }
-      gl.bindFramebuffer(gl.FRAMEBUFFER, scene.fbo)
+      gl.bindFramebuffer(gl.FRAMEBUFFER, renderTarget)
       gl.viewport(v.x, height - v.y - v.height, v.width, v.height)
       gl.clearColor(...clear)
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
@@ -251,7 +298,7 @@ export function createWebGL2OceanPass(gl, shaders) {
       // Keep depth testing against the original hull while sampling a separate
       // snapshot for absorption and contact foam. No feedback or CPU readback.
       blit(scene.snapshot.fbo, gl.DEPTH_BUFFER_BIT)
-      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, scene.fbo)
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, renderTarget)
       gl.bindBufferBase(gl.UNIFORM_BUFFER, 0, gpu.constants)
       gl.bufferSubData(gl.UNIFORM_BUFFER, 0, uniform)
       const textures = [
@@ -279,7 +326,11 @@ export function createWebGL2OceanPass(gl, shaders) {
       gl.useProgram(gpu.water)
       gl.bindVertexArray(grid.vao)
       gl.drawElements(gl.TRIANGLES, grid.count, gl.UNSIGNED_INT, 0)
-      if (!composite) blit(null, gl.COLOR_BUFFER_BIT)
+      if (msaa) {
+        // Resolve only after water has depth-tested against the original samples.
+        blit(scene.fbo, gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
+        gl.invalidateFramebuffer(gl.READ_FRAMEBUFFER, [gl.COLOR_ATTACHMENT0, gl.DEPTH_ATTACHMENT])
+      } else if (!composite) blit(null, gl.COLOR_BUFFER_BIT)
     } finally {
       gl.depthMask(true)
       gl.disable(gl.DEPTH_TEST)
@@ -293,6 +344,7 @@ export function createWebGL2OceanPass(gl, shaders) {
       color: scene.color,
       depth: scene.depth,
       opaque: scene.snapshot.texture,
+      sampleCount: msaa ? 4 : 1,
       hdr: linearFormat === gl.RGBA16F,
       shadow: caster ? shadow.texture : null,
       matrix,
@@ -302,6 +354,7 @@ export function createWebGL2OceanPass(gl, shaders) {
   return {
     draw,
     dispose() {
+      msaa?.dispose()
       scene?.dispose()
       grid?.dispose()
       shadow?.dispose()

@@ -251,9 +251,9 @@ const drawLinear = level =>
   model.draw(data, camera, width / height, 'pbr', light, null, undefined, world, level, true)
 water.draw(
   surface,
-  { ...frame, composite: ({ color, depth, opaque, shadow, matrix, hdr }) => {
+  { ...frame, sampleCount: 4, composite: ({ color, depth, opaque, shadow, matrix, hdr, sampleCount }) => {
     // Host-provided full-screen pass. Combine lighting before tone mapping.
-    presentNight({ color, depth, opaque, shadow, matrix, hdr })
+    presentNight({ color, depth, opaque, shadow, matrix, hdr, sampleCount })
   } },
   () => drawLinear(),
   matrix => model.drawCaster(data, matrix, world),
@@ -262,6 +262,8 @@ water.draw(
 ```
 
 The final `true` requests linear model output. With `composite` set, the ocean skips the canvas blit and calls the host with the default framebuffer bound. Sample `color` in linear space. Both scene and mirror use RGBA16F when available. With `hdr: false` the fallback uses automatically decoded sRGB8 and clips values above one. Compare `depth < opaque` to identify visible water. The optional comparison texture `shadow` uses the world-to-light matrix `matrix` with depth in [0, 1]. All textures belong to the ocean pass and must be consumed before its next draw.
+
+With `composite`, set `frame.sampleCount` to `4` to request 4× MSAA for the main view. The default is `1`. The callback reports the actual `sampleCount` of `1` or `4`. The pass falls back to one sample if the colour and depth formats cannot both support four samples or the multisample target cannot be allocated. The mirror and shadow map stay single-sampled. The pass resolves opaque depth before drawing water, then resolves final colour and depth for the callback. All exposed textures remain single-sampled.
 
 Call `model.setLights(null)` to restore single-light drawing. Omit the final model argument and the ocean composite callback together to return to direct display.
 
