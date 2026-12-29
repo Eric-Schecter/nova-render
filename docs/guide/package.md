@@ -4,7 +4,7 @@ Project/repository: **Nova Render** / `nova-render`; CMake project: `NovaRender`
 
 Native uses a C++17 SDK and web uses an npm archive. Both use the CMake project version. Packaging commands generate local files without publishing. Downloads are in [GitHub Releases](https://github.com/Eric-Schecter/nova-render/releases).
 
-Use [Web SDK 0.11.4](#web-npm-package) for WebGPU and WebGL 2. This release updates the browser SDK only.
+Use [Web SDK 0.11.5](#web-npm-package) for WebGPU and WebGL 2. This release updates the browser SDK only.
 
 ## Paired native and Web download 0.10.6
 
@@ -80,12 +80,12 @@ Generate from the Nova repository:
 npm run pack:web
 ```
 
-This produces `build/packages/nova-render-web-0.11.4.tgz` and its SHA-256 file. It contains renderer modules, precompiled WGSL and GLSL ES 3.00, SMAA tables and notices, excluding the documentation site, models, HDR maps and compiler tools.
+This produces `build/packages/nova-render-web-0.11.5.tgz` and its SHA-256 file. It contains renderer modules, precompiled WGSL and GLSL ES 3.00, SMAA tables and notices, excluding the documentation site, models, HDR maps and compiler tools.
 
 In another project (or use a verified local `.tgz` path):
 
 ```sh
-npm install https://github.com/Eric-Schecter/nova-render/releases/download/v0.11.4/nova-render-web-0.11.4.tgz
+npm install https://github.com/Eric-Schecter/nova-render/releases/download/v0.11.5/nova-render-web-0.11.5.tgz
 npx nova-web-assets --out public/nova
 ```
 
@@ -106,7 +106,7 @@ Install the generated `.tgz`, not the documentation package at the repository ro
 ```sh
 node scripts/packaging/check-sdk.mjs /path/to/sdk.tar.gz metal Release
 node scripts/packaging/check-sdk.mjs /path/to/sdk.zip vulkan Release
-node scripts/packaging/check-web.mjs build/packages/nova-render-web-0.11.4.tgz
+node scripts/packaging/check-web.mjs build/packages/nova-render-web-0.11.5.tgz
 ```
 
 Scripts copy consumers outside the repository. Native validation relocates the SDK, checks all imported library locations, then exercises two probes and a window. Web validation installs offline, verifies the shader assets, runs WebGPU and checks automatic WebGL 2 fallback.

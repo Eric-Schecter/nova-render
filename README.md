@@ -87,7 +87,7 @@ See [build requirements](docs/guide/quick-start.md) and [SDK integration](docs/g
 Install the precompiled package and copy its runtime assets into your application's public directory:
 
 ```sh
-npm install https://github.com/Eric-Schecter/nova-render/releases/download/v0.11.4/nova-render-web-0.11.4.tgz
+npm install https://github.com/Eric-Schecter/nova-render/releases/download/v0.11.5/nova-render-web-0.11.5.tgz
 npx nova-web-assets --out public/nova
 ```
 
@@ -99,7 +99,7 @@ await renderer.setShader(shader)
 await renderer.drawFrame()
 ```
 
-[Web SDK 0.11.4](https://github.com/Eric-Schecter/nova-render/releases/tag/v0.11.4) prefers WebGPU over HTTPS or localhost and supports [automatic WebGL 2 fallback](docs/api/web.md#browser-backends) for the triangle, static GLB models with PBR lighting and the [Ocean demo](docs/examples/ocean.md) with one moving ship, speed-dependent wake, bow foam, blade contacts and a planar hull reflection. Low-level WebGL 2 passes also support [multiple lights and linear ocean compositing](docs/api/ocean.md#linear-webgl-2-composition). Multiple instances, skeletal animation, blended transparency and advanced passes still require WebGPU.
+[Web SDK 0.11.5](https://github.com/Eric-Schecter/nova-render/releases/tag/v0.11.5) prefers WebGPU over HTTPS or localhost and supports [automatic WebGL 2 fallback](docs/api/web.md#browser-backends) for the triangle, static GLB models with PBR lighting and the [Ocean demo](docs/examples/ocean.md) with one moving ship, speed-dependent wake, bow foam, blade contacts and a planar hull reflection. Low-level WebGL 2 passes also support [multiple lights, linear ocean compositing and optional 4× MSAA](docs/api/ocean.md#linear-webgl-2-composition). Multiple instances, skeletal animation, blended transparency and advanced passes still require WebGPU.
 
 Building from source requires Node.js 22+, DXC and SPIRV-Cross. Documentation builds also use Python 3 to cache and verify the 206 MB reference archive; browsers load only the selected scene:
 

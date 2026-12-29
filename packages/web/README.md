@@ -3,7 +3,7 @@
 Install the release archive and copy its matching precompiled runtime assets.
 
 ```sh
-npm install https://github.com/Eric-Schecter/nova-render/releases/download/v0.11.4/nova-render-web-0.11.4.tgz
+npm install https://github.com/Eric-Schecter/nova-render/releases/download/v0.11.5/nova-render-web-0.11.5.tgz
 npx nova-web-assets --out public/nova
 ```
 
@@ -45,6 +45,10 @@ apps should pass the complete packaged shader object or use the built-in view fa
 
 No public distribution license has been assigned (`UNLICENSED`). Third-party notices
 are in `licenses/`. The generated package is private to prevent accidental publishing.
+
+## 0.11.5 · Optional WebGL 2 ocean MSAA
+
+When using the WebGL 2 ocean pass with a `composite` callback, set `frame.sampleCount` to `4` to smooth the main view. The callback reports the actual `sampleCount`. The default is one sample, also used when the device cannot allocate a compatible 4× colour and depth target. The mirror and shadow map remain single-sampled. See “Linear WebGL 2 composition” in `Ocean.md`.
 
 ## 0.11.4 · Streaming WebGL 2 geometry
 
