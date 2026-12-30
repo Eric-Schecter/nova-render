@@ -241,7 +241,7 @@ namespace render::detail
                 if (!id.empty() || !model || slot >= model->materials.size())
                     throw std::invalid_argument("Unknown model material slot");
                 auto next             = std::make_shared<ModelData>(*model);
-                next->materials[slot] = value;
+                next->ReplaceMaterial(slot, value);
                 PackMaterials(*next);
                 ValidateMaterialState(next.get());
                 auto state = animation.state;

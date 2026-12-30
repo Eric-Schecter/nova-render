@@ -97,7 +97,29 @@ Use the full Web package. Serve its decoder files alongside the JS modules or us
 
 ### Compressed GPU textures
 
-The built-in model atlas consumes decoded base-level RGBA8 pixels. Applications managing their own GPU textures can transcode all supplied mip levels to BC7, ETC2 RGBA, ASTC 4×4 or RGBA8. Choose an enabled device format and use the appropriate sRGB view for color textures. Upload each level using its returned row pitch and block-aligned extent. No GPU resources are allocated by the transcoder.
+The full SDK keeps eligible `KHR_texture_basisu` maps compressed on the GPU during raster rendering. Load the **original GLB** with `loadModel` or `setScene`. An editor that normalizes images to PNG with `decodeGLB` must retain the KTX2 alternative and its extension to use these blocks on reload.
+
+| Backend | Automatic material upload |
+| --- | --- |
+| Metal on supported Apple GPUs | ASTC 4×4 |
+| WebGPU | ASTC 4×4, then BC7 if ASTC is unavailable |
+| WebGL 2, Vulkan and DirectX 12 | RGBA8 |
+
+Color and emissive maps use sRGB views. Normal, metallic-roughness and occlusion maps use linear data. The loader retains RGBA pixels for editing and an internal copy of complete Basis mip chains. This reduces GPU texture storage, with extra CPU storage and transcoding at load time. There is no runtime PNG/JPEG encoder. Ray tracing has separate texture storage.
+
+The uploader requires complete 2D mip chains and block-aligned base dimensions. It handles standalone PBR maps, one textured material with solid helpers at 256–2048 square power-of-two resolution, and stacked shared base colors with dimensions divisible by 256 up to 2048 per edge and 4096 combined height. Packed color mips stop before tiles overlap a block. Unsupported images, mixed atlas layouts and transcoder failures use RGBA8. Scalar edits preserve eligible streams. Replacing a map drops that channel’s stream and rechecks the atlas layout. The public native `Image` and material layouts are unchanged.
+
+```js
+const renderer = await createRenderer({ canvas, compressedTextures: true })
+const { basisAtlas, basisFormat } = renderer.getMaterialCapabilities()
+await renderer.loadModel('/assets/model.glb')
+```
+
+`basisAtlas` indicates support for the compact layout in the full WebGPU package. `basisFormat` reports the enabled device format (`astc-4x4-unorm`, `bc7-rgba-unorm` or `null`). Individual maps can still fall back. Use `compressedTextures: false` when creating a Web renderer or launch the Metal app with `NOVA_DISABLE_KTX2_GPU=1` for an RGBA8 comparison using the same layout. `NOVA_TEXTURE_TRACE=1` logs Metal texture formats and allocated bytes.
+
+### Standalone transcoding
+
+Applications managing their own GPU textures can transcode all supplied mip levels to BC7, ETC2 RGBA, ASTC 4×4 or RGBA8. Choose an enabled device format and use the appropriate sRGB view for color textures. Upload each level using its returned row pitch and block-aligned extent. No GPU resources are allocated by the transcoder.
 
 ```js
 import { transcodeKTX2 } from '@nova/render-web/gltf'

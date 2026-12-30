@@ -22,6 +22,7 @@
 #include "BasisDecoder.hpp"
 #include "GLBDecode.hpp"
 #include <fstream>
+#include <map>
 #include <tiny_gltf.h>
 #endif
 
@@ -530,13 +531,21 @@ namespace render::detail
             throw std::runtime_error("Read GLB: " + path.string());
         bytes = prepareModelGLB(std::move(bytes));
         size_t remaining = defaultGLBBufferLimit;
+        size_t retained = defaultGLBBufferLimit;
+        std::map<int, std::shared_ptr<const KTX2Source>> compressed;
         loader.SetImageLoader(
-          [&remaining](tinygltf::Image* image, int index, std::string* error, std::string* warning, int w, int h,
+          [&](tinygltf::Image* image, int index, std::string* error, std::string* warning, int w, int h,
                        const unsigned char* data, int size, void*) {
               if (image->mimeType != "image/ktx2")
                   return tinygltf::LoadImageData(image, index, error, warning, w, h, data, size, nullptr);
               auto decoded = decodeKTX2(data, size_t(size), remaining);
               remaining -= decoded.pixels.size();
+              if (size_t(size) <= retained)
+                  if (auto source = KTX2Source::retain(decoded, data, size_t(size)))
+                  {
+                      compressed.emplace(index, std::move(source));
+                      retained -= size_t(size);
+                  }
               image->width = int(decoded.width);
               image->height = int(decoded.height);
               image->component = 4;
@@ -907,6 +916,8 @@ namespace render::detail
         }
         if (gltf.materials.size() > materialSlotLimit)
             throw std::runtime_error("At most 512 material slots are supported");
+        if (!compressed.empty())
+            result->materialSources.resize(gltf.materials.size());
         for (size_t materialIndex = 0; materialIndex < gltf.materials.size(); ++materialIndex)
         {
             const auto& sourceMaterial = gltf.materials[materialIndex];
@@ -1164,7 +1175,8 @@ namespace render::detail
                 ModelImage dst;
                 if (textures[i] < 0)
                     continue;
-                const auto& image = gltf.images.at(gltf.textures.at(textures[i]).source);
+                const auto source = gltf.textures.at(textures[i]).source;
+                const auto& image = gltf.images.at(source);
                 if (
                   image.width <= 0 || image.height <= 0 || image.width > 8192 || image.height > 8192 || image.bits != 8
                   || image.component != 4 || image.image.size() != static_cast<size_t>(image.width) * image.height * 4)
@@ -1172,6 +1184,8 @@ namespace render::detail
                 dst.width  = image.width;
                 dst.height = image.height;
                 dst.pixels = image.image;
+                if (const auto it = compressed.find(source); i < 5 && it != compressed.end())
+                    result->materialSources[materialIndex][i] = it->second;
                 *maps[i]   = std::move(dst);
             }
             ValidateMaterial(slot);

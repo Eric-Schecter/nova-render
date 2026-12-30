@@ -1,3 +1,4 @@
+import { compressedMaterial } from './CompressedMaterials.js'
 import { packToonRecords } from './MaterialData.js'
 import {
   createModelPipelines, modelTextureBinding, gBufferBindings, halfGBufferBindings,
@@ -117,16 +118,18 @@ export async function createModelView(device, context, url, shaderURL, suppliedD
     let mipEncoder
     // Leave room for input between large atlas uploads during scene creation.
     for (const [slot, image] of data.images.entries()) {
-      const gpuMips = image.pixels && image.width * image.height >= 2048 * 2048
-      const levels = gpuMips ? [image] : materialMipmaps(image, slot)
+      const compressed = (image.ktx2 || image.column) && await compressedMaterial(device, image, slot)
+      const gpuMips = !compressed && image.pixels && image.width * image.height >= 2048 * 2048
+      const levels = compressed ? compressed.levels : gpuMips ? [image] : materialMipmaps(image, slot)
       const texture = device.createTexture({
         size: [image.width, image.height],
         mipLevelCount: gpuMips ? 1 + Math.floor(Math.log2(Math.max(image.width, image.height))) : levels.length,
-        format: slot === 0 || slot === 4 ? 'rgba8unorm-srgb' : 'rgba8unorm',
+        label: 'Nova material ' + slot,
+        format: compressed ? compressed.format : slot === 0 || slot === 4 ? 'rgba8unorm-srgb' : 'rgba8unorm',
         usage:
           GPUTextureUsage.TEXTURE_BINDING |
           GPUTextureUsage.COPY_DST |
-          GPUTextureUsage.RENDER_ATTACHMENT,
+          (compressed ? 0 : GPUTextureUsage.RENDER_ATTACHMENT),
       })
       resources.push(texture)
       textures.push(texture)
@@ -134,7 +137,7 @@ export async function createModelView(device, context, url, shaderURL, suppliedD
         device.queue.writeTexture(
           { texture, mipLevel },
           mip.pixels,
-          { bytesPerRow: mip.width * 4 },
+          { bytesPerRow: mip.bytesPerRow ?? mip.width * 4 },
           [mip.width, mip.height],
         )
       if (gpuMips) {

@@ -1,3 +1,4 @@
+import { basisStrip, basisColumn } from './CompressedMaterials.js'
 import { materialSlotLimit } from './ModelVertex.js'
 import { decodeMaterialImage } from './MaterialImage.js'
 export const materialTextureKeys = [
@@ -240,6 +241,36 @@ export function validateMaterial(m) {
   }
   return out
 }
+// Editable copies must not expose the resident Basis payload. Never accept
+// compressed data from a material setter: compare its validated RGBA pixels
+// with the current slot, including edits made in place on a returned image.
+export function editableMaterials(materials) {
+  return structuredClone(materials.map((material) => {
+    const copy = { ...material }
+    for (const key of materialTextureKeys) {
+      if (!copy[key]?.ktx2) continue
+      const { width, height, pixels } = copy[key]
+      copy[key] = { width, height, pixels }
+    }
+    return copy
+  }))
+}
+
+export function retainBasisSources(material, previous) {
+  for (const key of materialTextureKeys) {
+    const before = previous[key], after = material[key]
+    if (!before?.ktx2 || !after || before.width !== after.width || before.height !== after.height)
+      continue
+    // Import and validation create aligned, tightly packed RGBA8 buffers.
+    const a = new Uint32Array(before.pixels.buffer, before.pixels.byteOffset, before.width * before.height)
+    const b = new Uint32Array(after.pixels.buffer, after.pixels.byteOffset, a.length)
+    let i = 0
+    while (i < a.length && a[i] === b[i]) i++
+    if (i === a.length) after.ktx2 = before.ktx2
+  }
+  return material
+}
+
 // Some slots also carry extension channels. Only copy unmodified RGBA
 // maps directly, otherwise the normal channel packer must run.
 function canCopyTile(m, slot) {
@@ -317,7 +348,9 @@ export function packMaterials(data) {
   }
   if (atlas && (width > 8192 || height > 8192 || width * height * mapCount * 4 > 512 * 1024 * 1024))
     throw Error('Material atlas exceeds 512 MiB / 8192px limit')
-  data.images = atlas
+  const strip = atlas && (basisStrip(materials, textureFields, defaults) ||
+    basisColumn(materials, textureFields, defaults))
+  data.images = strip ? strip.images : atlas
     ? defaults.map((image, k) =>
         k < mapCount ? { width, height, pixels: new Uint8Array(width * height * 4) } : image,
       )
@@ -379,12 +412,12 @@ export function packMaterials(data) {
       (m.thicknessTexture ? 1024 : 0) +
       (m.alphaCutoff ?? 0.5) * 0.25
     record.set(
-      atlas
+      strip ? strip.uv(i) : atlas
         ? [(size - 1) / width, (size - 1) / height, (x + 2.5) / width, (y + 2.5) / height]
         : [1, 1, 0, 0],
       44,
     )
-    if (atlas)
+    if (atlas && !strip)
       for (let k = 0; k < mapCount; k++) {
         const src = m[materialTextureKeys[k]] || defaults[k],
           dst = data.images[k].pixels
@@ -453,6 +486,8 @@ export function packMaterials(data) {
 
 export function materialCapabilities() {
   return {
+    basisAtlas: false,
+    basisFormat: null,
     opaque: true,
     mask: true,
     blend: true,

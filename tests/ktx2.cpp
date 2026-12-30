@@ -1,4 +1,5 @@
 #include <render/KTX2.hpp>
+#include "../render/src/ModelData.hpp"
 
 #include <algorithm>
 #include <fstream>
@@ -59,6 +60,78 @@ namespace
         throw std::runtime_error("Expected KTX2 rejection");
     }
 
+    void checkMaterialPacking(const Bytes& bytes)
+    {
+        using namespace render::detail;
+        const auto decoded = TranscodeKTX2(bytes);
+        const Image tiny{4, 4, decoded.levels.front().data};
+        if (!KTX2Source::retain(tiny, bytes.data(), bytes.size()))
+            throw std::runtime_error("Dropped complete KTX2 mip chain");
+        auto partial = bytes;
+        partial[40] = 1;
+        if (KTX2Source::retain(tiny, partial.data(), partial.size()))
+            throw std::runtime_error("Kept incomplete KTX2 mip chain");
+
+        // Exercise CPU upload planning without a GPU. The opaque stream handle
+        // represents one 256-square imported map shared by all five channels.
+        ModelData data;
+        data.materials.resize(1);
+        data.materialSources.resize(1);
+        const Image image{256, 256, Bytes(256 * 256 * 4, 77)};
+        const auto basis = std::make_shared<const KTX2Source>(KTX2Source{
+          std::make_shared<const Bytes>(), image.width, image.height, {}});
+        auto& m = data.materials.front();
+        m.baseColorTexture = m.normalTexture = m.metallicRoughnessTexture = m.occlusionTexture
+          = m.emissiveTexture = image;
+        data.materialSources.front().fill(basis);
+        auto expect = [&](size_t count) {
+            PackMaterials(data);
+            if (size_t(std::count_if(data.imageSources.begin(), data.imageSources.end(),
+                                    [](const auto& src) { return bool(src); })) != count)
+                throw std::runtime_error("Unexpected compressed material upload plan");
+        };
+        expect(5);
+        data.materials.emplace_back(); // A solid helper must not force RGBA8.
+        expect(5);
+        if (data.images[0].height != 272 || data.images[0].pixels.back() != 255
+            || data.materialRecords.at(1)[44] != 0)
+            throw std::runtime_error("Helper strip changed the source tile");
+
+        auto edited = data.materials.front();
+        edited.roughness = .473f;
+        data.ReplaceMaterial(0, edited);
+        expect(5);
+        edited.baseColorTexture->pixels[0] = 9;
+        data.ReplaceMaterial(0, edited);
+        expect(4);
+        if (data.imageSources[0] || data.images[0].pixels[0] != 9)
+            throw std::runtime_error("Reused stale base-color blocks");
+        edited.baseColorTexture = Image{1, 1, {23, 45, 67, 255}};
+        data.ReplaceMaterial(0, edited);
+        expect(4);
+        if (data.images[0].pixels[(256 * 256 - 1) * 4] != 23)
+            throw std::runtime_error("Failed to resample replacement map");
+        Material helper;
+        helper.normalTexture = tiny;
+        data.ReplaceMaterial(1, helper);
+        expect(0); // Mixed textured materials use the regular atlas.
+        data.ReplaceMaterial(1, Material{});
+        expect(4);
+
+        ModelData shared;
+        shared.materials.resize(3);
+        shared.materialSources.resize(3);
+        for (size_t slot : {0u, 2u})
+        {
+            shared.materials[slot].baseColorTexture = image;
+            shared.materialSources[slot][0] = basis;
+        }
+        PackMaterials(shared);
+        if (!shared.imageSources[0] || shared.imageSources[0]->tiles.size() != 1
+            || shared.images[0].height != 320 || shared.materialRecords[0][47] != shared.materialRecords[2][47])
+            throw std::runtime_error("Shared Basis color stream was not deduplicated");
+    }
+
     void check(const Bytes& input)
     {
         for (auto format : {KTX2Format::RGBA8, KTX2Format::BC7, KTX2Format::ETC2, KTX2Format::ASTC4x4})
@@ -92,6 +165,7 @@ int main(int argc, char** argv)
     {
         auto bytes = fixture();
         check(bytes);
+        checkMaterialPacking(bytes);
         const auto texture = render::TranscodeKTX2(bytes);
         for (uint8_t mip = 0; mip < 3; ++mip)
         {

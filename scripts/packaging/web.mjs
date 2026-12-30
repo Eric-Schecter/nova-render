@@ -31,6 +31,15 @@ export class GeometryLoader {
   dispose() {}
 }
 `)
+  // ModelView and MaterialData are shared with the memory-only package.
+  // Keep their imports valid without pulling Basis/WASM into Core.
+  writeFileSync(join(stage, 'src/CompressedMaterials.js'), `export const basisAtlas = false
+export const compressionFeature = () => null
+export const basisFormat = () => null
+export const basisStrip = () => null
+export const basisColumn = () => null
+export const compressedMaterial = () => null
+`)
   for (const file of ['GeometryWorker.js', 'GLBDecode.js', 'MeshoptDecode.js', 'QuantizedGeometry.js',
     'BasisDecoder.js', 'BasisTextures.js', 'meshopt', 'basis', 'DracoDecode.js', 'draco'])
     rmSync(join(stage, 'src', file), { recursive: true })
@@ -67,7 +76,7 @@ const manifest = {
   sourceCommit,
   sourceDirty,
   version,
-  ...(core ? {} : { features: ['glb-decode', 'meshopt', 'mesh-quantization', 'basisu-rgba8', 'ktx2-transcode', 'draco'] }),
+  ...(core ? {} : { features: ['glb-decode', 'meshopt', 'mesh-quantization', 'basisu-rgba8', 'ktx2-transcode', 'basis-atlas', 'draco'] }),
   assets: Object.fromEntries(
     assets.map((name) => [
       name,

@@ -42,8 +42,10 @@ execFileSync(process.execPath, [join(sdk, 'bin/copy-assets.mjs'), '--out', 'publ
 // never the development server or a shader left over in docs/public/generated.
 const webgl2 = existsSync(join(sdk, 'src/WebGL2Renderer.js'))
 const oceanGL = existsSync(join(sdk, 'src/WebGL2Ocean.js'))
-if (core && existsSync(join(sdk, 'src/GeometryWorker.js')))
-  throw Error('Core package contains the file-import worker')
+if (core) {
+  for (const file of ['GeometryWorker.js', 'BasisDecoder.js', 'basis', 'draco', 'meshopt'])
+    if (existsSync(join(sdk, 'src', file))) throw Error('Unexpected Core import dependency: ' + file)
+}
 if (webgl2) {
   const dir = join(work, 'public/nova')
   const { assets } = JSON.parse(readFileSync(join(dir, 'manifest.json')))

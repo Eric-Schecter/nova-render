@@ -6,7 +6,7 @@ import { createWebGL2OceanPass, createOceanQueries } from './WebGL2Ocean.js'
 import { copyShadows } from './Atmosphere.js'
 import { modelTriangleFloats } from './ModelVertex.js'
 import { loadSingleModel } from './GeometryLoader.js'
-import { materialCapabilities, packMaterials, validateMaterial } from './MaterialData.js'
+import { materialCapabilities, packMaterials, validateMaterial, editableMaterials } from './MaterialData.js'
 import { copyDirectionalLight, defaultDirectionalLight } from './Lighting.js'
 import { copyEnvironment, defaultEnvironment, loadEnvironmentFile } from './EnvironmentData.js'
 import { copyRasterSettings, defaultRasterSettings, rasterCapabilities } from './RasterPipeline.js'
@@ -221,7 +221,7 @@ class WebGL2Renderer {
     this.#check()
     if (this.#scene) return this.#scene.getMaterials(assetId)
     if (!this.#model || assetId) throw Error('No model material slots')
-    return structuredClone(this.#model.materials)
+    return editableMaterials(this.#model.materials)
   }
   setMaterial(slot, material, assetId = '') {
     material = validateMaterial(material)

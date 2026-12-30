@@ -1,7 +1,7 @@
 import { decodeGLBData } from './GLBDecode.js'
 import { modelVertexFloats, materialSlotLimit } from './ModelVertex.js'
 import { decodeMaterialImage } from './MaterialImage.js'
-import { packMaterials, validateMaterial } from './MaterialData.js'
+import { packMaterials, validateMaterial, materialTextureKeys } from './MaterialData.js'
 import { readAnimation } from './AnimationData.js'
 import { dot, multiply, nodeMatrix } from './ModelData.js'
 
@@ -751,6 +751,10 @@ export async function parseGLB(bytes, { pack = true, materialVariant } = {}) {
         sheenTexCoords: [sheen?.sheenColorTexture?.texCoord ?? 0, sheen?.sheenRoughnessTexture?.texCoord ?? 0],
       }),
     )
+    // Keep source blocks only on the images produced by this decoder. The
+    // public material setter validates editable pixels and drops stale sources.
+    for (let slot = 0; slot < 5; slot++)
+      if (images[slot]?.ktx2) materials.at(-1)[materialTextureKeys[slot]].ktx2 = images[slot].ktx2
   }
   const data = {
     animation,

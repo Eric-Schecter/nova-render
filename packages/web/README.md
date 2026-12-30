@@ -3,7 +3,7 @@
 Install the release archive and copy its matching precompiled runtime assets.
 
 ```sh
-npm install https://github.com/Eric-Schecter/nova-render/releases/download/v0.11.6/nova-render-web-0.11.6.tgz
+npm install https://github.com/Eric-Schecter/nova-render/releases/download/v0.11.7/nova-render-web-0.11.7.tgz
 npx nova-web-assets --out public/nova
 ```
 
@@ -50,7 +50,7 @@ const rgba = await transcodeKTX2(textureBytes, { format: 'rgba8unorm' })
 
 Serve the module-relative WASM files with the SDK. The decoder also supports
 `bc7-rgba-unorm`, `etc2-rgba8unorm` and `astc-4x4-unorm` for custom texture uploads.
-The standard material atlas uses RGBA8. Both APIs accept a `maxBytes` output budget
+The standard WebGPU uploader can keep eligible Basis textures compressed. Both APIs accept a `maxBytes` output budget
 (default 512 MiB).
 
 Only precompiled shader loading works without a shader server: passing HLSL-only to
@@ -59,6 +59,10 @@ apps should pass the complete packaged shader object or use the built-in view fa
 
 No public distribution license has been assigned (`UNLICENSED`). Third-party notices
 are in `licenses/`. The generated package is private to prevent accidental publishing.
+
+## 0.11.7 · Compressed material textures
+
+Use the original GLB with complete KTX2 mip chains. The full WebGPU renderer selects ASTC 4×4 or BC7 and falls back to RGBA8 per eligible material layout. Set `compressedTextures: false` in `createRenderer` for an RGBA8 comparison. `getMaterialCapabilities().basisFormat` reports the enabled device format or `null`. Scalar edits preserve the imported streams. The memory-only Core package requires no decoder or WASM files.
 
 ## 0.11.6 · Compressed GLB import
 

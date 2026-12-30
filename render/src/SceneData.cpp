@@ -212,6 +212,13 @@ namespace render::detail
                 for (size_t i = m.first; i < packed->vertices.size(); i++)
                     packed->vertices[i].position[3] += float(offset);
                 packed->materials.insert(packed->materials.end(), m.data->materials.begin(), m.data->materials.end());
+                if (!m.data->materialSources.empty())
+                {
+                    // Include preceding helper slots that had no Basis maps.
+                    packed->materialSources.resize(offset);
+                    packed->materialSources.insert(packed->materialSources.end(),
+                      m.data->materialSources.begin(), m.data->materialSources.end());
+                }
             }
             bool animated = false;
             for (const auto& [id, m] : next)
@@ -477,7 +484,7 @@ namespace render::detail
             throw std::invalid_argument("Unknown scene material slot");
         auto data = std::make_shared<ModelData>(*found->second.data);
         ValidateMaterial(material);
-        data->materials[slot] = material;
+        data->ReplaceMaterial(slot, material);
         PackMaterials(*data);
         found->second.data = data;
         next.model.reset();

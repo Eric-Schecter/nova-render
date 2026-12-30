@@ -1,6 +1,7 @@
 #include "../Backend.hpp"
 #include "../InstanceCull.hpp"
 #include "../ShaderData.hpp"
+#include "render/KTX2.hpp"
 #ifdef NOVA_HAS_UI
 #include <imgui_impl_metal.h>
 #endif
@@ -13,6 +14,7 @@
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 
 namespace render::detail
 {
@@ -776,8 +778,168 @@ namespace render::detail
             pendingIndexedMaterials = true;
         }
 
-        id<MTLTexture> UploadMaterialTexture(const Image& source, size_t i)
+#ifdef NOVA_HAS_GLTF
+        static std::array<uint8_t, 16> DefaultASTCBlock(size_t slot)
         {
+            // LDR ASTC void-extent block. White, or the neutral normal.
+            std::array<uint8_t, 16> fill;
+            fill.fill(255);
+            fill[0] = 0xfc;
+            fill[1] = 0xfd;
+            if (slot == 1)
+                std::fill_n(fill.begin() + 8, 4, 128);
+            return fill;
+        }
+
+        static KTX2Texture TranscodeColorStrip(const KTX2Source& source)
+        {
+            KTX2Texture result{KTX2Format::ASTC4x4, source.width, source.height, {}};
+            const auto white = DefaultASTCBlock(0);
+            // Stop as soon as any source rectangle would straddle a block.
+            // Metal clamps sampling to the last mip present in the texture.
+            for (uint32_t level = 0; (source.width >> level) >= 4; ++level)
+            {
+                const auto block = 4u << level;
+                if (std::any_of(source.tiles.begin(), source.tiles.end(), [&](const auto& tile) {
+                        return tile.y % block || tile.width % block || tile.height % block;
+                    }))
+                    break;
+                const auto w = source.width >> level, h = source.height >> level;
+                KTX2Level mip{w, h, w / 4 * 16, {}};
+                mip.data.resize(size_t(mip.bytesPerRow) * ((h + 3) / 4));
+                for (size_t offset = 0; offset < mip.data.size(); offset += white.size())
+                    std::memcpy(mip.data.data() + offset, white.data(), white.size());
+                result.levels.push_back(std::move(mip));
+            }
+            for (const auto& tile : source.tiles)
+            {
+                if (!tile.bytes || tile.width > source.width || tile.y > source.height
+                    || tile.height > source.height - tile.y)
+                    throw std::invalid_argument("Invalid KTX2 base-color tile");
+                const auto data = TranscodeKTX2(*tile.bytes, KTX2Format::ASTC4x4);
+                if (data.width != tile.width || data.height != tile.height || data.levels.size() < result.levels.size())
+                    throw std::invalid_argument("Invalid KTX2 base-color strip");
+                for (size_t i = 0; i < result.levels.size(); ++i)
+                {
+                    const auto& from = data.levels[i];
+                    auto& to = result.levels[i];
+                    const auto y = (tile.y >> i) / 4;
+                    if (from.bytesPerRow > to.bytesPerRow || y + from.height / 4 > (to.height + 3) / 4)
+                        throw std::invalid_argument("Invalid KTX2 tile mip");
+                    for (uint32_t row = 0; row < from.height / 4; ++row)
+                        std::memcpy(to.data.data() + size_t(row + y) * to.bytesPerRow,
+                                    from.data.data() + size_t(row) * from.bytesPerRow, from.bytesPerRow);
+                }
+            }
+            return result;
+        }
+
+        id<MTLTexture> UploadCompressedTexture(const Image& image, size_t slot, const KTX2Source* source)
+        {
+            if (!source || image.width % 4 || image.height % 4 || ![device supportsFamily:MTLGPUFamilyApple2]
+                || (source->tiles.empty() && !source->bytes) || image.width != source->width
+                || (image.height != source->height && image.height != source->height + source->height / 16))
+                return nil;
+            if (const auto* disabled = std::getenv("NOVA_DISABLE_KTX2_GPU"); disabled && std::string_view(disabled) == "1")
+                return nil;
+
+            KTX2Texture data;
+            try
+            {
+                data = source->tiles.empty() ? TranscodeKTX2(*source->bytes, KTX2Format::ASTC4x4)
+                                             : TranscodeColorStrip(*source);
+            }
+            catch (const std::exception& error)
+            {
+                if (std::getenv("NOVA_TEXTURE_TRACE"))
+                    std::cerr << "Metal texture fallback: " << error.what() << '\n';
+                return nil;
+            }
+            if (data.width != image.width || data.height != source->height || data.height > image.height)
+                return nil;
+            const auto format = slot == 0 || slot == 4 ? MTLPixelFormatASTC_4x4_sRGB : MTLPixelFormatASTC_4x4_LDR;
+            auto desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:format
+                                                                          width:image.width
+                                                                         height:image.height
+                                                                      mipmapped:YES];
+            if (data.levels.empty() || desc.mipmapLevelCount < data.levels.size()
+                || (source->tiles.empty() && desc.mipmapLevelCount != data.levels.size()))
+                return nil;
+            desc.mipmapLevelCount = data.levels.size();
+            desc.usage = MTLTextureUsageShaderRead;
+            desc.storageMode = MTLStorageModeShared;
+            auto texture = [device newTextureWithDescriptor:desc];
+            if (!texture)
+                return nil;
+
+            // Fill only the additional block rows for the untextured
+            // helper strip. Use the actual texel extent of
+            // the mip, including for the final partial 4x4 block.
+            const auto fill = DefaultASTCBlock(slot);
+            for (size_t level = 0; level < data.levels.size(); ++level)
+            {
+                auto& mip = data.levels[level];
+                const auto height = std::max(1u, image.height >> level);
+                if (mip.width != std::max(1u, image.width >> level) || mip.height > height
+                    || mip.bytesPerRow != ((mip.width + 3) / 4) * 16
+                    || mip.data.size() != size_t(mip.bytesPerRow) * ((mip.height + 3) / 4))
+                    return nil;
+                const auto original = mip.data.size();
+                mip.data.resize(size_t(mip.bytesPerRow) * ((height + 3) / 4));
+                for (size_t offset = original; offset < mip.data.size(); offset += fill.size())
+                    std::memcpy(mip.data.data() + offset, fill.data(), fill.size());
+                [texture replaceRegion:MTLRegionMake2D(0, 0, mip.width, height)
+                           mipmapLevel:level
+                             withBytes:mip.data.data()
+                           bytesPerRow:mip.bytesPerRow];
+            }
+            return texture;
+        }
+#endif
+
+        void TraceMaterialTextures() const
+        {
+            if (!std::getenv("NOVA_TEXTURE_TRACE"))
+                return;
+            uint64_t allocated = 0, logical = 0;
+            auto count = [&](const char* kind, const auto& textures) {
+                for (size_t i = 0; i < textures.size(); ++i)
+                {
+                    const auto texture = textures[i];
+                    const auto format = texture.pixelFormat;
+                    const bool astc = format == MTLPixelFormatASTC_4x4_LDR || format == MTLPixelFormatASTC_4x4_sRGB;
+                    const bool srgb = format == MTLPixelFormatASTC_4x4_sRGB || format == MTLPixelFormatRGBA8Unorm_sRGB;
+                    uint64_t bytes = 0;
+                    for (NSUInteger mip = 0; mip < texture.mipmapLevelCount; ++mip)
+                    {
+                        const auto w = std::max<NSUInteger>(1, texture.width >> mip);
+                        const auto h = std::max<NSUInteger>(1, texture.height >> mip);
+                        bytes += astc ? ((w + 3) / 4) * ((h + 3) / 4) * 16 : w * h * 4;
+                    }
+                    logical += bytes;
+                    allocated += texture.allocatedSize;
+                    if (texture.width > 1 || texture.height > 1)
+                        std::cout << "Metal texture " << kind << "[" << i << "] "
+                                  << (astc ? "ASTC4x4" : "RGBA8") << (srgb ? "_sRGB " : "_linear ")
+                                  << texture.width << "x" << texture.height << " mips=" << texture.mipmapLevelCount
+                                  << " logical=" << bytes << " allocated=" << texture.allocatedSize << '\n';
+                }
+            };
+            count("atlas", modelTextures);
+            count("indexed", indexedTextures);
+            std::cout << "Metal material textures atlas=" << modelTextures.size() << " indexed=" << indexedTextures.size()
+                      << " logical=" << logical << " allocated=" << allocated << '\n';
+        }
+
+        id<MTLTexture> UploadMaterialTexture(const Image& source, size_t i, const KTX2Maps* streams)
+        {
+#ifdef NOVA_HAS_GLTF
+            if (streams && i < streams->size())
+                if (auto compressed = UploadCompressedTexture(source, i, (*streams)[i].get()))
+                    return compressed;
+#else
+            (void)streams;
+#endif
             const auto  levels  = MaterialMipmaps(source, i);
             const auto& image   = levels[0];
             auto        texture = [MTLTextureDescriptor
@@ -840,12 +1002,12 @@ namespace render::detail
                 throw std::runtime_error("Create indexed material sampler failed");
 
             [indexedEncoder setArgumentBuffer:indexedArguments offset:0];
-            for (const auto& material : model->materials)
+            for (size_t slot = 0; slot < model->materials.size(); ++slot)
             {
-                const auto maps = MaterialTextureSources(material);
+                const auto maps = MaterialTextureSources(model->materials[slot]);
                 for (size_t map = 0; map < maps.size(); ++map)
                 {
-                    auto texture = UploadMaterialTexture(*maps[map], map);
+                    auto texture = UploadMaterialTexture(*maps[map], map, model->SourcesFor(slot));
                     [indexedEncoder setTexture:texture atIndex:indexedTextures.size()];
                     indexedTextures.push_back(texture);
                 }
@@ -874,7 +1036,8 @@ namespace render::detail
                 for (size_t map = 0; map < after.size(); ++map)
                     if (before[map]->width != after[map]->width || before[map]->height != after[map]->height
                         || before[map]->pixels != after[map]->pixels)
-                        changes.emplace_back(slot * after.size() + map, UploadMaterialTexture(*after[map], map));
+                        changes.emplace_back(slot * after.size() + map,
+                                             UploadMaterialTexture(*after[map], map, model->SourcesFor(slot)));
             }
             for (const auto& [index, texture] : changes)
             {
@@ -886,6 +1049,7 @@ namespace render::detail
             pendingIndexedMaterials = false;
             if (std::getenv("NOVA_METAL_BINDING_TRACE"))
                 std::cout << "Metal indexed texture uploads: " << changes.size() << '\n';
+            TraceMaterialTextures();
         }
 
         void UploadModel()
@@ -934,8 +1098,9 @@ namespace render::detail
                   model->jointMatrices.data(),
                   model->jointMatrices.size() * sizeof(JointMatrix));
             for (size_t i = 0; i < modelTextures.size(); ++i)
-                modelTextures[i] = UploadMaterialTexture(model->images[i], i);
+                modelTextures[i] = UploadMaterialTexture(model->images[i], i, &model->imageSources);
             PrepareIndexedMaterials(desc);
+            TraceMaterialTextures();
             const auto& environmentData = environment ? *environment : FallbackEnvironment();
             auto        uploadCube      = [&](const std::vector<EnvironmentMip>& mips) -> id<MTLTexture> {
                 MTLTextureDescriptor* cube =

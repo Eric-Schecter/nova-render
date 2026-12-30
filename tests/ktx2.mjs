@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { readFile } from 'node:fs/promises'
+import { compressedMaterial } from '../web/src/CompressedMaterials.js'
 import { decodeKTX2 } from '../web/src/BasisDecoder.js'
 import { transcodeKTX2 } from '../web/src/GLTF.js'
 
@@ -167,3 +168,19 @@ test(
     }
   },
 )
+
+test('material uploads use padded 4x4 mip extents and apply sRGB only to color maps', async () => {
+  const ktx2 = fixture()
+  const image = { ...await decodeKTX2(ktx2), ktx2 }
+  for (const [format, feature] of Object.entries(formats)) {
+    if (!feature || format.startsWith('etc2')) continue
+    for (const slot of [0, 1, 2, 3, 4]) {
+      const result = await compressedMaterial({ features: new Set([feature]) }, image, slot)
+      assert.equal(result.format, format + (slot === 0 || slot === 4 ? '-srgb' : ''))
+      assert.equal(result.levels.length, 3)
+      for (const mip of result.levels) {
+        assert.deepEqual([mip.width, mip.height, mip.bytesPerRow, mip.pixels.byteLength], [4, 4, 16, 16])
+      }
+    }
+  }
+})

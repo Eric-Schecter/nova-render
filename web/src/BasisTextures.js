@@ -53,7 +53,8 @@ export async function decodeBasisTextures(json, bin, maxBytes, decodedImages) {
     if (!Object.keys(texture.extensions).length) delete texture.extensions
   }
   if (!sources.size) throw Error('Missing KHR_texture_basisu source')
-  let remaining = maxBytes,
+  let retained = maxBytes,
+    remaining = maxBytes,
     size = align(bin.length)
   const parts = []
   for (const id of sources) {
@@ -75,6 +76,11 @@ export async function decodeBasisTextures(json, bin, maxBytes, decodedImages) {
     const decoded = await decodeKTX2(bin.subarray(start, start + length), remaining)
     remaining -= decoded.pixels.byteLength
     if (decodedImages) {
+      const levels = new DataView(bin.buffer, bin.byteOffset + start, length).getUint32(40, true)
+      if (length <= retained && levels === 1 + Math.floor(Math.log2(Math.max(decoded.width, decoded.height)))) {
+        decoded.ktx2 = new Uint8Array(bin.subarray(start, start + length))
+        retained -= length
+      }
       decodedImages.set(id, decoded)
       continue
     }

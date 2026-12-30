@@ -1,6 +1,6 @@
 import { buildSceneGeometry } from './SceneGeometry.js'
 import { modelVertexFloats, modelTriangleFloats, shadowBVHByteLimit } from './ModelVertex.js'
-import { packMaterials, validateMaterial } from './MaterialData.js'
+import { packMaterials, validateMaterial, editableMaterials, retainBasisSources } from './MaterialData.js'
 import { createAnimationPlayer, evaluateAnimation, poseAnimationGeometry } from './AnimationData.js'
 import { PickMesh, pickScene, pickStrategy } from './Picking.js'
 import { GeometryLoader } from './GeometryLoader.js'
@@ -794,14 +794,14 @@ export class SceneData {
   getMaterials(id) {
     const m = this.meshes.get(id)
     if (!m) throw Error('Unknown scene asset')
-    return structuredClone(m.data.materials)
+    return editableMaterials(m.data.materials)
   }
   async setMaterial(id, slot, material) {
     const m = this.meshes.get(id)
     if (!m || !Number.isInteger(slot) || slot < 0 || slot >= m.data.materials.length)
       throw Error('Unknown scene material slot')
     const data = { ...m.data, materials: [...m.data.materials] }
-    data.materials[slot] = validateMaterial(material)
+    data.materials[slot] = retainBasisSources(validateMaterial(material), m.data.materials[slot])
     this.meshes = new Map(this.meshes)
     this.meshes.set(id, { ...m, data })
     this.model = null

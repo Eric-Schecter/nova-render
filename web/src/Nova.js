@@ -11,7 +11,11 @@ import {
 } from './RasterPipeline.js'
 export { modelRasterPipelines, gBufferViews } from './RasterPipeline.js'
 import { copyFog, copyShadows } from './Atmosphere.js'
-import { materialTextureKeys, packMaterials, validateMaterial, materialCapabilities } from './MaterialData.js'
+import {
+  materialTextureKeys, packMaterials, validateMaterial, materialCapabilities,
+  editableMaterials, retainBasisSources,
+} from './MaterialData.js'
+import { basisAtlas, basisFormat, compressionFeature } from './CompressedMaterials.js'
 export { loadMaterialImage, toonPreset } from './MaterialData.js'
 import {
   copyViewCamera,
@@ -43,10 +47,11 @@ export { attachOrbitControls, createOceanPass, createModelView, createModelPipel
 // has a context, a different API needs a fresh canvas.
 export async function createRenderer({
   canvas, shaderDirectory = '/generated/', gpuTiming = false, powerPreference, deferredDisplay,
-  backend = 'auto',
+  backend = 'auto', compressedTextures = true,
 }) {
   if (!['auto', 'webgpu', 'webgl2'].includes(backend))
     throw Error('Invalid backend. Expected auto, webgpu or webgl2.')
+  if (typeof compressedTextures !== 'boolean') throw Error('compressedTextures must be boolean')
   if (!canvas?.getContext) throw Error('A canvas is required')
   if (powerPreference !== undefined && !['high-performance', 'low-power'].includes(powerPreference))
     throw Error('Invalid GPU power preference')
@@ -54,7 +59,7 @@ export async function createRenderer({
   if (backend !== 'webgl2') {
     let gpu
     try {
-      gpu = await openWebGPU(canvas, gpuTiming, powerPreference)
+      gpu = await openWebGPU(canvas, gpuTiming, powerPreference, compressedTextures)
     } catch (error) {
       if (backend === 'webgpu') throw error
       gpuFailure = error
@@ -71,7 +76,7 @@ export async function createRenderer({
   }
 }
 
-async function openWebGPU(canvas, gpuTiming, powerPreference) {
+async function openWebGPU(canvas, gpuTiming, powerPreference, compressedTextures) {
   if (!navigator.gpu)
     throw Error('WebGPU is unavailable. Use a supported browser over HTTPS or localhost.')
   const adapter = await navigator.gpu.requestAdapter(powerPreference ? { powerPreference } : undefined)
@@ -82,7 +87,17 @@ async function openWebGPU(canvas, gpuTiming, powerPreference) {
   // Point and line raster expansion can exceed the default WebGPU storage limit.
   for (const limit of ['maxBufferSize', 'maxStorageBufferBindingSize'])
     requiredLimits[limit] = Math.min(adapter.limits[limit], 512 * 1024 * 1024)
-  const device = await adapter.requestDevice({ requiredLimits, requiredFeatures: gpuTiming && adapter.features.has('timestamp-query') ? ['timestamp-query'] : [] })
+  const requiredFeatures = gpuTiming && adapter.features.has('timestamp-query') ? ['timestamp-query'] : []
+  const feature = compressedTextures && compressionFeature(adapter.features)
+  if (feature) requiredFeatures.push(feature)
+  let device
+  try {
+    device = await adapter.requestDevice({ requiredLimits, requiredFeatures })
+  } catch (error) {
+    if (!feature) throw error
+    // Retry on a fresh adapter before binding the canvas or falling back to WebGL.
+    return openWebGPU(canvas, gpuTiming, powerPreference, false)
+  }
   try {
     const context = canvas.getContext('webgpu')
     if (!context) throw Error('Cannot create a WebGPU canvas context')
@@ -192,7 +207,7 @@ class Renderer {
   }
   getMaterialCapabilities() {
     this.#check()
-    return materialCapabilities()
+    return { ...materialCapabilities(), basisAtlas, basisFormat: basisFormat(this.#device) }
   }
   #hasRasterTransparency(data = this.#model?.data) {
     return !!data?.hasTransmission || !!data?.materials?.some((m) => m.alphaMode === 'BLEND')
@@ -717,7 +732,7 @@ class Renderer {
     this.#check()
     if (this.#sceneModel) return this.#sceneData.getMaterials(assetId)
     if (assetId || !this.#model) throw Error('No model material slots')
-    return structuredClone(this.#model.data.materials || [])
+    return editableMaterials(this.#model.data.materials || [])
   }
   setMaterial(slot, material, assetId = '') {
     material = validateMaterial(material)
@@ -739,7 +754,7 @@ class Renderer {
         )
           throw Error('Unknown model material slot')
         data = { ...this.#model.data, materials: [...this.#model.data.materials] }
-        data.materials[slot] = material
+        data.materials[slot] = retainBasisSources(material, data.materials[slot])
         packMaterials(data)
       }
       this.#validateMaterials(data)

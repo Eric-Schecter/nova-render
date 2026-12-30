@@ -1,5 +1,6 @@
 #pragma once
 #include "EnvironmentData.hpp"
+#include "KTX2Source.hpp"
 #include "render/Atmosphere.hpp"
 #include "render/Image.hpp"
 #include "render/Material.hpp"
@@ -46,6 +47,16 @@ namespace render::detail
         std::vector<JointMatrix>             jointMatrices;
         // Base color, normal, metallic/roughness, occlusion, emissive.
         std::array<ModelImage, 8> images;
+        // Imported Basis streams by material slot, plus the upload plan for
+        // packed images. Empty source tables are valid for procedural meshes.
+        std::vector<KTX2Maps> materialSources;
+        KTX2Maps              imageSources;
+
+        const KTX2Maps* SourcesFor(size_t slot) const
+        {
+            return slot < materialSources.size() ? &materialSources[slot] : nullptr;
+        }
+        void ReplaceMaterial(size_t slot, const Material& replacement);
         std::array<float, 4>      baseColor{1, 1, 1, 1};
         std::array<float, 4>      material{1, 1, 1, 1}; // metallic, roughness, normal scale, AO strength
         std::array<float, 4>      emissive{0, 0, 0, 0};

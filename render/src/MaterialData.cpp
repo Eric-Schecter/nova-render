@@ -198,6 +198,111 @@ namespace render::detail
               || image->pixels.size() != size_t(image->width) * image->height * 4)
                 throw std::invalid_argument("Material maps require 1..8192 RGBA8 pixels");
     }
+    void ModelData::ReplaceMaterial(size_t slot, const Material& replacement)
+    {
+        auto& previous = materials.at(slot);
+        if (slot < materialSources.size())
+        {
+            auto& sources = materialSources[slot];
+            const auto oldMaps = MaterialTextureSources(previous);
+            const auto newMaps = MaterialTextureSources(replacement);
+            for (size_t i = 0; i < sources.size(); ++i)
+                if (sources[i] && (newMaps[i] == &defaults[i] || oldMaps[i]->width != newMaps[i]->width
+                    || oldMaps[i]->height != newMaps[i]->height || oldMaps[i]->pixels != newMaps[i]->pixels))
+                    sources[i].reset();
+        }
+        previous = replacement;
+    }
+
+    namespace
+    {
+        bool hasExtendedMaps(const Material& m)
+        {
+            return m.transmissionTexture || m.thicknessTexture || m.specularTexture || m.specularColorTexture
+                || m.clearcoatTexture || m.clearcoatNormalTexture || m.clearcoatRoughnessTexture
+                || m.sheenColorTexture || m.sheenRoughnessTexture || m.iridescenceTexture
+                || m.iridescenceThicknessTexture || m.anisotropyTexture;
+        }
+
+        std::optional<size_t> compactMaterial(const ModelData& data, uint32_t tile)
+        {
+            const auto& materials = data.materials;
+            if (data.materialSources.empty() || materials.size() < 2 || tile < 256 || tile > 2048 || (tile & (tile - 1)))
+                return {};
+            std::optional<size_t> textured;
+            bool hasBasis = false;
+            for (size_t slot = 0; slot < materials.size(); ++slot)
+            {
+                const auto& m = materials[slot];
+                if (hasExtendedMaps(m))
+                    return {};
+                const auto maps = MaterialTextureSources(m);
+                for (size_t i = 0; i < 5; ++i)
+                {
+                    if (maps[i] == &defaults[i])
+                        continue;
+                    const auto& image = *maps[i];
+                    if (textured && *textured != slot)
+                        return {};
+                    if (image.width == tile && image.height == tile && data.materialSources[slot][i])
+                        hasBasis = true;
+                    textured = slot;
+                }
+            }
+            return hasBasis ? textured : std::nullopt;
+        }
+
+        // Several materials can share one imported base-color image. Keep the
+        // original rectangles and pack each distinct Basis stream only once.
+        struct ColorStrip
+        {
+            uint32_t width = 0, height = 0;
+            std::vector<KTX2Source::Tile> tiles;
+            std::vector<uint32_t> offsets;
+        };
+
+        std::optional<ColorStrip> compactColors(const ModelData& data)
+        {
+            const auto& materials = data.materials;
+            if (data.materialSources.empty() || materials.size() < 2)
+                return {};
+            ColorStrip strip;
+            strip.offsets.resize(materials.size());
+            for (size_t slot = 0; slot < materials.size(); ++slot)
+            {
+                const auto& m = materials[slot];
+                if (hasExtendedMaps(m) || m.normalTexture || m.metallicRoughnessTexture
+                    || m.occlusionTexture || m.emissiveTexture)
+                    return {};
+                if (!m.baseColorTexture)
+                    continue;
+                const auto& image = *m.baseColorTexture;
+                const auto& source = data.materialSources[slot][0];
+                if (image.width < 256 || image.width > 2048 || image.height < 256 || image.height > 2048
+                    || image.width % 256 || image.height % 256 || !source || !source->bytes)
+                    return {};
+                const auto& bytes = source->bytes;
+                const auto found = std::find_if(strip.tiles.begin(), strip.tiles.end(),
+                  [&](const auto& tile) { return tile.bytes == bytes; });
+                if (found != strip.tiles.end())
+                {
+                    strip.offsets[slot] = found->y;
+                    continue;
+                }
+                if (strip.height + image.height > 4096)
+                    return {};
+                strip.offsets[slot] = strip.height;
+                strip.tiles.push_back({bytes, strip.height, image.width, image.height});
+                strip.width = std::max(strip.width, image.width);
+                strip.height += image.height;
+            }
+            if (strip.tiles.empty())
+                return {};
+            strip.height += 64; // Constant white strip for untextured materials.
+            return strip;
+        }
+    } // namespace
+
     void PackMaterials(ModelData& data)
     {
         if (data.materials.empty())
@@ -224,11 +329,85 @@ namespace render::detail
         data.materialRecords.clear();
         const bool atlas = data.materials.size() > 1
           || first.transmissionTexture || first.thicknessTexture || first.specularTexture || first.specularColorTexture || first.sheenColorTexture || first.sheenRoughnessTexture || first.iridescenceTexture || first.iridescenceThicknessTexture || first.anisotropyTexture;
+        data.imageSources = {};
+        if (!data.materialSources.empty())
+            data.materialSources.resize(data.materials.size());
+        const auto compact = compactMaterial(data, tile);
+        auto colors = compact ? std::nullopt : compactColors(data);
         tile             = std::min(tile, 2048u);
         uint32_t cols    = uint32_t(std::ceil(std::sqrt(double(data.materials.size())))),
                  rows = uint32_t((data.materials.size() + cols - 1) / cols), stride = tile + 4, w = cols * stride,
                  h = rows * stride;
-        if (atlas)
+        if (compact)
+        {
+            // Editor helpers use one shared strip of default pixels. Keep the
+            // source tile unscaled and block-aligned so its Basis mips can be
+            // used verbatim, including on the non-indexed rendering path.
+            w = tile;
+            h = tile + tile / 16;
+            const auto maps = MaterialTextureSources(data.materials[*compact]);
+            for (size_t k = 0; k < maps.size(); ++k)
+            {
+                auto& image = data.images[k];
+                const auto& src = *maps[k];
+                if (maps[k] == &defaults[k])
+                {
+                    image = defaults[k];
+                    continue;
+                }
+                // A PNG replacement in one slot need not invalidate the other
+                // slots. Only unmodified, native-size maps may reuse their blocks.
+                if (src.width == tile && src.height == tile)
+                {
+                    image = src;
+                    if (k < data.imageSources.size())
+                        data.imageSources[k] = data.materialSources[*compact][k];
+                }
+                else
+                {
+                    image = {tile, tile, {}};
+                    image.pixels.resize(size_t(tile) * tile * 4);
+                    for (uint32_t row = 0; row < tile; ++row)
+                        for (uint32_t x = 0; x < tile; ++x)
+                        {
+                            const auto sx = (x * (src.width - 1) + (tile - 1) / 2) / (tile - 1);
+                            const auto sy = (row * (src.height - 1) + (tile - 1) / 2) / (tile - 1);
+                            std::memcpy(image.pixels.data() + (size_t(row) * tile + x) * 4,
+                                        src.pixels.data() + (size_t(sy) * src.width + sx) * 4, 4);
+                        }
+                }
+                image.height = h;
+                const auto start = image.pixels.size();
+                image.pixels.resize(size_t(w) * h * 4);
+                for (size_t offset = start; offset < image.pixels.size(); offset += 4)
+                    std::memcpy(image.pixels.data() + offset, defaults[k].pixels.data(), 4);
+            }
+        }
+        else if (colors)
+        {
+            w = colors->width;
+            h = colors->height;
+            data.images = defaults;
+            auto& image = data.images[0];
+            image.width = w;
+            image.height = h;
+            image.pixels.assign(size_t(w) * h * 4, 255);
+            uint32_t copied = 0;
+            for (size_t slot = 0; slot < data.materials.size(); ++slot)
+            {
+                const auto& map = data.materials[slot].baseColorTexture;
+                const auto offset = colors->offsets[slot];
+                if (!map || offset < copied)
+                    continue;
+                for (uint32_t row = 0; row < map->height; ++row)
+                    std::memcpy(image.pixels.data() + size_t(offset + row) * w * 4,
+                                map->pixels.data() + size_t(row) * map->width * 4, size_t(map->width) * 4);
+                copied += map->height;
+            }
+            data.imageSources[0] = std::make_shared<const KTX2Source>(KTX2Source{
+              {}, w, h, std::move(colors->tiles)});
+        }
+        else if (atlas)
         {
             // Large models plus small helper materials must fit the same bounded atlas.
             while (tile > 1
@@ -256,6 +435,8 @@ namespace render::detail
         }
         else
         {
+            if (!data.materialSources.empty())
+                data.imageSources = data.materialSources.front();
             auto images = MaterialTextureSources(first);
             for (size_t k = 0; k < data.images.size(); k++)
                 data.images[k] = *images[k];
@@ -313,7 +494,23 @@ namespace render::detail
             std::copy(m.emissive.begin(), m.emissive.end(), record.begin() + 40);
             record[43] = float(m.alphaMode) + (m.doubleSided ? 4.f : 0.f) + (m.unlit ? 8.f : 0.f) + (m.emissiveTexCoord ? 16.f : 0.f) + float(m.baseColorWrap * 32) + (m.transmissionTexture ? 512.f : 0.f) + (m.thicknessTexture ? 1024.f : 0.f) + m.alphaCutoff * .25f;
             uint32_t x = uint32_t(i) % cols * stride, y = uint32_t(i) / cols * stride;
-            if (atlas)
+            if (compact)
+            {
+                // The helper materials sample a constant texel in the strip.
+                record[44] = i == *compact ? float(tile - 1) / w : 0.f;
+                record[45] = i == *compact ? float(tile - 1) / h : 0.f;
+                record[46] = i == *compact ? .5f / w : .5f;
+                record[47] = i == *compact ? .5f / h : float(tile + tile / 32) / h;
+            }
+            else if (colors)
+            {
+                const auto& map = m.baseColorTexture;
+                record[44] = map ? float(map->width - 1) / w : 0.f;
+                record[45] = map ? float(map->height - 1) / h : 0.f;
+                record[46] = map ? .5f / w : .5f;
+                record[47] = map ? (colors->offsets[i] + .5f) / h : float(h - 32) / h;
+            }
+            else if (atlas)
             {
                 record[44]  = float(tile - 1) / w;
                 record[45]  = float(tile - 1) / h;

@@ -22,7 +22,10 @@ self.onmessage = async ({ data: { blob, options } }) => {
     }
     for (const material of data.materials)
       for (const field of Object.values(material))
-        if (field?.pixels) buffers.add(field.pixels.buffer)
+        if (field?.pixels) {
+          buffers.add(field.pixels.buffer)
+          if (field.ktx2) buffers.add(field.ktx2.buffer)
+        }
     if (!options.single) {
       const mesh = new PickMesh(data, pickStrategy(data, options.strategy))
       Object.assign(result, mesh.toBuffers())
